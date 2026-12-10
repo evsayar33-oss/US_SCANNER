@@ -1,1 +1,1 @@
-{"alerts":[],"asked":32,"asof":"2026-12-10T19:55:53.560436+00:00","benchmark":"IWM","directory_status":"DIRECTORY_READY","fresh":22,"status":"PARTIAL_OR_STALE","trade_authorized":false,"universe":5306}
+{"alerts":[],"asked":32,"asof":"2026-12-10T19:58:39.719562+00:00","benchmark":"IWM","benchmark_ready":true,"cursor":32,"directory_status":"CURRENT_DIRECTORY_CACHE","ever_usable":23,"fresh":23,"missing_or_ineligible":9,"status":"PARTIAL_OR_STALE","trade_authorized":false,"universe":5306}
