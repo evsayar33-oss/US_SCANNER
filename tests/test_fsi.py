@@ -58,6 +58,26 @@ class FSI(unittest.TestCase):
         self.assertEqual(classify("Yeni sözleşme görüşmesi"),"contract")
         self.assertEqual(classify("Belirsiz açıklama"),"other")
 
+    def test_benchmark_batch_failure_isolated_retry(self):
+        ds=dates(150);now=datetime.fromisoformat(ds[-1]+"T12:00:00+00:00")
+        ns=[f"S{i:03}.IS" for i in range(20)]
+        calls=[]
+        def loader(symbols):
+            calls.append(list(symbols))
+            if symbols==[INDEX]:return {INDEX:bars(ds)}
+            return {s:bars(ds,80) for s in symbols if s!=INDEX}
+        opts=dict(price_loader=loader,snapshot_loader=lambda s:({"metrics":{},"structure":{},"name":""},None),
+                  news_loader=lambda *x:[],clock_now=lambda:now)
+        r,_=run_cycle(fresh_state(ds[-1]),ns,now,ds[:-1],**opts)
+        self.assertEqual(calls[-1],[INDEX])
+        self.assertTrue(r["benchmark_ready"])
+        self.assertEqual(r["benchmark_recovery"],"RECOVERED")
+        opts["price_loader"]=lambda symbols:{s:bars(ds,80) for s in symbols if s!=INDEX}
+        r,_=run_cycle(fresh_state(ds[-1]),ns,now,ds[:-1],**opts)
+        self.assertFalse(r["benchmark_ready"])
+        self.assertEqual(r["benchmark_recovery"],"UNAVAILABLE")
+        self.assertEqual(r["source_errors"]["benchmark_missing_after_retry"],1)
+
     def test_historical_holdout_no_symbol_rules_and_idempotent_cycle(self):
         ds=dates(150);now=datetime.fromisoformat(ds[-1]+"T12:00:00+00:00")
         ns=[f"S{i:03}.IS" for i in range(20)]
