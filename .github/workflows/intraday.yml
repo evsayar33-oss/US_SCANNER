@@ -3,6 +3,9 @@ on:
   schedule:
     - cron: '11,41 13-21 * * 1-5'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['intraday.py', '.github/workflows/intraday.yml']
 permissions:
   contents: write
 concurrency:
