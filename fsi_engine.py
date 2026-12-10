@@ -12,6 +12,21 @@ HORIZONS = (1, 3, 5, 10, 20)
 COSTS = (35, 70, 150)
 FAMILIES = ("financial", "contract", "ownership", "regulatory", "valuation", "macro", "liquidity", "technical", "attention", "other")
 
+FUNDAMENTAL_FAMILIES=("financial","contract","ownership","regulatory","valuation","macro")
+FUNDAMENTAL_TIERS=("authorized_disclosure","reported_snapshot","news_lead")
+def is_fundamental_event(e):
+    return e.get("family") in FUNDAMENTAL_FAMILIES and e.get("tier") in FUNDAMENTAL_TIERS
+
+def retire_legacy_pending(state):
+    # Preserve old instruments and outcomes permanently, but never settle them
+    # into the new fundamental-only evidence namespace.
+    retired=state.setdefault("retired_pending",{})
+    for eid,p in list(state.get("pending",{}).items()):
+        if not p.get("fundamental_scope"):
+            retired.setdefault(eid,p)
+            del state["pending"][eid]
+
+
 def key(*parts):
     return sha256(json.dumps(parts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:24]
 
@@ -96,9 +111,9 @@ def summary(item,split="development",control=False):
     from fsi_validation import stats
     return stats(item,split,control=control)
 
-def historical_scan(sym,rows,market,sessions,start,end,split_date,stats,liquidity_cutoffs=None):
+def historical_scan(sym,rows,market,sessions,start,end,split_date,stats,liquidity_cutoffs=None,measure_rules=True):
     counts={"valid_days":0,"shocks":0,"nonshocks":0}; last={}
-    catalog=[(key(VERSION,r),r) for r in rules()]
+    catalog=[(key(VERSION,r),r) for r in rules()] if measure_rules else []
     for i,d in enumerate(sessions):
         if not start<=d<=end:continue
         f=features(rows,market,sessions,i)
@@ -115,19 +130,20 @@ def historical_scan(sym,rows,market,sessions,start,end,split_date,stats,liquidit
     return counts
 
 def event_rules(e,f,low):
-    tier,fam=e["tier"],e["family"]; size=e.get("materiality")
-    names=[f"event:{tier}:{fam}",f"event:{tier}:ALL"]
-    if low is True:names += [f"event:{tier}:{fam}:LOW_LIQ",f"event:{tier}:ALL:LOW_LIQ"]
+    if not is_fundamental_event(e) or low is not True:return []
+    tier,fam=e["tier"],e["family"];size=e.get("materiality")
+    names=[f"fundamental:{tier}:{fam}",f"fundamental:{tier}:ALL"]
     if finite(size):
         for t in (.05,.2,.5):
-            if size>=t:names.append(f"event:{tier}:{fam}:MAT_GE_{t}")
-    if f and f["turnover_ratio"]>=2:names.append(f"event:{tier}:{fam}:TURNOVER_GE_2")
+            if size>=t:names.append(f"fundamental:{tier}:{fam}:MAT_GE_{t}")
     return names
+
 
 def register(state,e,now,signal_day,f=None,low=None):
     now=clock(now);seen=clock(e["first_seen"]);published=clock(e["published_at"])
     if not published<=seen<=now or e["family"] not in FAMILIES or e["tier"] not in ("reported_snapshot","authorized_disclosure","news_lead","market_proxy"):
         raise ValueError("invalid event clock or taxonomy")
+    if not is_fundamental_event(e):return False
     eid=key(VERSION,e["symbol"],e["id"]);known=state.setdefault("event_seen",{})
     if eid in known:return False
     group=key("group",e["symbol"],e["tier"],e["family"],signal_day)
@@ -138,7 +154,7 @@ def register(state,e,now,signal_day,f=None,low=None):
     known[eid]=now.isoformat(); known[group]=now.isoformat()
     pending[eid]={"symbol":e["symbol"],"signal_day":signal_day,"registered":now.isoformat(),
         "published_at":published.isoformat(),"first_seen":seen.isoformat(),"tier":e["tier"],"family":e["family"],
-        "rules":event_rules(e,f,low),"horizons":list(HORIZONS),"pre_event_shock":bool(f and shock(f)),
+        "fundamental_scope":True,"rules":event_rules(e,f,low),"horizons":list(HORIZONS),"pre_event_shock":bool(f and shock(f)),
         "materiality":e.get("materiality"),"low_liquidity":low is True,"attribution":"NOT_ESTABLISHED"}
     return True
 
@@ -188,13 +204,45 @@ def settle(state,series,market,sessions,today):
                     group=issuer_key(sym)
                     breadth[group]=breadth.get(group,0)+1
                     add(state.setdefault("control_stats",{}),rid,split,sym,end,{"gross":result["gross"]-mean(control),"index":0} if control else None,direction)
-            if result and h==5 and p["tier"] in ("reported_snapshot","authorized_disclosure","news_lead"):
-                sample=key("ml",sym,sessions[ix])
-                state.setdefault("ml_samples",{}).setdefault(sample,{"symbol":sym,"entry":sessions[ix],"exit":end,
-                    "positive":int(result["gross"]-result["index"]>70),"tier":p["tier"],"materiality":p.get("materiality"),
-                    "pre_event_shock":p.get("pre_event_shock",False),"low_liquidity":p.get("low_liquidity",False)})
+            # Shock is the measured outcome, never a selection predicate.
+            def shock_path(bars):
+                fs=[features(bars,market,sessions,j) for j in range(ix,ix+h)]
+                if any(f is None for f in fs):return None
+                return [{"session":sessions[ix+k],"excess_bps":round(f["excess"]*10000,2)} for k,f in enumerate(fs) if shock(f)]
+            observed_shocks=shock_path(rows) if result and p.get("fundamental_scope") else None
+            if observed_shocks is not None and p.get("low_liquidity"):
+                peer_shocks=[v for q in p.get("controls",[]) if (v:=shock_path(series.get(q,{}))) is not None]
+                for rid in p["rules"]+[("fundamental:"+x["id"]) for x in p.get("fundamental_rules",[]) if x["horizon"]==h]:
+                    by_h=state.setdefault("fundamental_shock_outcomes",{}).setdefault(rid,{}).setdefault(str(h),{})
+                    group=by_h.setdefault(cohort(sym),{"windows":0,"up_shocks":0,"down_shocks":0,"paired":0,"paired_up":0,"paired_down":0,"peer_up":0.,"peer_down":0.,"days":{},"issuers":{}})
+                    sd=key("fundamental-shock-window",rid,sym,sessions[ix],h)
+                    if sd in state.setdefault("settled_windows",{}):continue
+                    state["settled_windows"][sd]=end
+                    up=int(any(x["excess_bps"]>0 for x in observed_shocks));down=int(any(x["excess_bps"]<0 for x in observed_shocks))
+                    group["windows"]+=1;group["up_shocks"]+=up;group["down_shocks"]+=down
+                    if peer_shocks:
+                        group["paired"]+=1;group["paired_up"]+=up;group["paired_down"]+=down
+                        group["peer_up"]+=mean(int(any(x["excess_bps"]>0 for x in v)) for v in peer_shocks)
+                        group["peer_down"]+=mean(int(any(x["excess_bps"]<0 for x in v)) for v in peer_shocks)
+                        group["days"][sessions[ix]]=1;group["issuers"][sym]=1
+            for pr in p.get("fundamental_rules",[]):
+                if pr["horizon"]!=h:continue
+                rid="fundamental:"+pr["id"]
+                dedup=key("fundamental-forward-window",rid,sym,sessions[ix],h)
+                if dedup in state.setdefault("settled_windows",{}):continue
+                state["settled_windows"][dedup]=end
+                direction=pr["direction"]
+                if cohort(sym)=="development":
+                    add(state.setdefault("fundamental_development_stats",{}),rid,split,sym,end,result,direction)
+                else:
+                    # Independent issuer holdout never influences mutation.
+                    add(state.setdefault("forward_stats",{}),rid,split,sym,end,result,direction)
+                    if result:
+                        breadth=state.setdefault("forward_breadth",{}).setdefault(rid,{})
+                        breadth[sym]=breadth.get(sym,0)+1
+                        add(state.setdefault("control_stats",{}),rid,split,sym,end,{"gross":result["gross"]-mean(control),"index":0} if control else None,direction)
             receipts.append({"id":eid,"symbol":sym,"family":p["family"],"tier":p["tier"],"horizon":h,"entry":sessions[ix],"exit":end,
-                "discovery_rule_ids":[r["id"] for r in p.get("price_rules",[]) if r["horizon"]==h and r["id"].startswith("discovery:")],"outcome":result,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
+                "discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[]) if r["horizon"]==h and r["id"].startswith("discovery:")],"outcome":result,"observed_price_shocks":observed_shocks,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
             p["horizons"].remove(h)
         if not p["horizons"]:del state["pending"][eid]
     return receipts
