@@ -32,3 +32,8 @@ prioritizes filings across all currently listed mapped companies alongside
 the fair issuer rotation. Index dates only prioritize retrieval; submissions
 acceptance timestamps determine event timing. The backlog and recent index
 days persist; late/missing filings and SEC rate-limit states are visible.
+
+Intraday partial coverage is explicitly logged. If IWM is fresh, the cohort
+rotation advances even if individual securities are sparse/ineligible;
+the 75% alert gate is unchanged. If IWM is unavailable, the cohort is
+retried. Per-symbol usable/check counters are persistent.

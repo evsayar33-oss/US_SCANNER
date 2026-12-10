@@ -53,8 +53,18 @@ def run(state,now,loader=None):
             return out
     try:series=loader(selected+["IWM"])
     except Exception:series={}
-    features={s:v for s in selected if (v:=extract(series.get(s,{}),series.get("IWM",{}),now,(start,end)))}
-    ready=len(features)>=max(8,.75*len(selected))
+    benchmark=series.get("IWM",{})
+    latest=max(benchmark) if benchmark else None
+    benchmark_ready=bool(latest and start<=latest<end and timedelta(0)<=now-(latest+BAR)<=2*BAR)
+    features={s:v for s in selected if (v:=extract(series.get(s,{}),benchmark,now,(start,end)))}
+    coverage=state.setdefault("coverage",{})
+    for sym in selected:
+        meta=coverage.setdefault(sym,{"checks":0,"usable":0})
+        meta["checks"]+=1;meta["usable"]+=int(sym in features)
+    # A sparse cohort must never stall the fair rotation. No alert is generated
+    # unless the original coverage gate passes; if benchmark fails retry same cohort.
+    if benchmark_ready:state["cursor"]=cursor+len(selected)
+    ready=benchmark_ready and len(features)>=max(8,.75*len(selected))
     cut=sorted(v["median_turnover_usd"] for v in features.values())
     threshold=cut[max(0,math.ceil(len(cut)*.35)-1)] if cut else 0
     alerts=[]
@@ -62,9 +72,8 @@ def run(state,now,loader=None):
         for s,v in features.items():
             if v["median_turnover_usd"]<=threshold and v["relative_turnover"]>=2 and abs(v["index_excess_bps"])>=100:
                 alerts.append({"symbol":s,**v,"attribution":"NOT_ESTABLISHED"})
-        state["cursor"]=cursor+len(selected)
     return {"status":"READY" if ready else "PARTIAL_OR_STALE","asof":now.isoformat(),"asked":len(selected),"fresh":len(features),
-            "universe":len(names),"directory_status":source,"alerts":alerts,"benchmark":"IWM","trade_authorized":False}
+            "universe":len(names),"directory_status":source,"benchmark_ready":benchmark_ready,"missing_or_ineligible":len(selected)-len(features),"ever_usable":sum(v["usable"]>0 for v in coverage.values()),"cursor":state.get("cursor",0),"alerts":alerts,"benchmark":"IWM","trade_authorized":False}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--dir",default="out/intraday");a=p.parse_args()
