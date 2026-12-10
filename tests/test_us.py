@@ -1,0 +1,63 @@
+import unittest
+from datetime import datetime,timezone,timedelta,date
+from universe import parse,refresh
+from sec_source import SEC,parse_filings,magnitude,parse_index
+from fsi_engine import key,cohort,ISSUER_GROUPS,add,summary,INDEX
+from fsi_validation import pbo_dsr,ml_evaluation
+from fsi_notify import notification
+from intraday import extract
+from pathlib import Path
+
+class US(unittest.TestCase):
+    def test_filter_etf_warrant_and_test(self):
+        data="Symbol|Security Name|Test Issue|ETF|NextShares\nABC|ABC Common Stock|N|N|N\nABCW|ABC Warrants|N|N|N\nSPY|ETF|N|Y|N\nTEST|Test|Y|N|N\n"
+        self.assertEqual(list(parse(data,"nasdaq")),["ABC"])
+        other="ACT Symbol|Security Name|Exchange|ETF|Test Issue\nBRK.B|Berkshire Class B Common Stock|N|N|N\nXYZ|Other Common Stock|P|N|N\n"
+        self.assertEqual(list(parse(other,"other")),["BRK-B"])
+    def test_missing_directory_is_explicit(self):
+        def bad(url):raise OSError("offline")
+        result,status=refresh({},datetime.now(timezone.utc),bad)
+        self.assertGreater(len(result),100);self.assertEqual(status,"SEED_ONLY_DIRECTORY_UNAVAILABLE")
+    def test_sec_filing_publication_and_retrieval_distinct(self):
+        now=datetime(2026,12,10,20,tzinfo=timezone.utc)
+        sample={"form":["8-K","8-K","10-Q"],"accessionNumber":["0000000001-26-000001","0000000001-26-000002","0000000001-26-000003"],
+                "acceptanceDateTime":["2026-12-09T16:00:00Z","2026-12-11T16:00:00Z","2026-10-01T13:00:00Z"],"filingDate":["2026-12-09","2026-12-11","2026-10-01"],"items":["1.01,3.02","",""]}
+        result=parse_filings("ABC","0000000001",sample,{},now)
+        self.assertEqual({r["family"] for r in result},{"contract","ownership","financial"})
+        self.assertTrue(all(r["first_seen"]==now.isoformat() for r in result))
+        self.assertTrue(all(r["archival_observed_at"]==r["published_at"] for r in result))
+        self.assertFalse(SEC(email="").ready)
+    def test_sec_index_is_priority_not_new_event(self):
+        text="CIK|Company Name|Form Type|Date Filed|Filename\n123|A|8-K|2026-12-09|a\n45|B|NPORT-P|2026-12-09|b"
+        self.assertEqual(parse_index(text),{"0000000123"})
+    def test_sec_materiality_excludes_future_revision(self):
+        facts={"Revenues":{"units":{"USD":[{"val":100,"end":"2025-09-30","start":"2025-07-01","filed":"2025-11-01","accn":"old"},
+                  {"val":200,"end":"2026-09-30","start":"2026-07-01","filed":"2026-11-01","accn":"new"},
+                  {"val":999,"end":"2025-09-30","start":"2025-07-01","filed":"2026-11-02","accn":"late"}]}}}
+        self.assertEqual(magnitude(facts,"new","2026-11-01"),1)
+    def test_issuer_classes_cannot_leak_between_groups(self):
+        ISSUER_GROUPS.update({"A":"issuer","B":"issuer"})
+        try:
+            self.assertEqual(cohort("A"),cohort("B"))
+            stats={};add(stats,"r","development","A","d",{"gross":100,"index":0});add(stats,"r","development","B","d",{"gross":100,"index":0})
+            self.assertEqual(len(stats["r"]["development"]["issuers"]),1)
+        finally:ISSUER_GROUPS.clear()
+    def test_asymmetric_and_forward_floor(self):
+        item={"days":{},"issuers":{},"missing":0}
+        for i in range(12):
+            for j in range(6):add({"r":{"forward_0001":item}},"r","forward_0001",str(j),str(i),{"gross":2000 if i<4 else -100,"index":0})
+        self.assertEqual(summary(item,"forward_0001")["status"],"BROAD_SAMPLE_POSITIVE_SCREEN_ONLY")
+    def test_missing_pbo_ml(self):
+        self.assertEqual(pbo_dsr({},[{"horizon":1,"id":"a"}])["1"]["status"],"INSUFFICIENT_ALIGNED_RULES")
+        self.assertEqual(ml_evaluation({})["status"],"INSUFFICIENT_MATURED_EVENTS")
+    def test_notification_no_key_or_repeated_alert(self):
+        state={};r={"status":"PARTIAL_OR_STALE"}
+        self.assertIsNone(notification(r,state));v=notification(r,state);self.assertIsNotNone(v)
+        state["notice"]["sent"]=v[0]
+        self.assertIsNone(notification(r,state))
+    def test_intraday_stale_is_not_signal(self):
+        now=datetime(2026,12,10,20,tzinfo=timezone.utc)
+        self.assertIsNone(extract({}, {}, now,(now-timedelta(hours=5),now)))
+        self.assertEqual(INDEX,"IWM")
+
+if __name__=="__main__":unittest.main()
