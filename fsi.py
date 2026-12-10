@@ -10,6 +10,7 @@ from universe import refresh
 from sec_source import SEC
 from fsi_engine import *
 from fsi_validation import POLICY, pbo_dsr, ml_evaluation, build_panel
+from fsi_discovery import evaluate as discover, attach_event as discovery_event, forward_price as discovery_price, overview as discovery_overview
 from fsi_sources import daily, snapshot, snapshot_events, news_events, gdelt_news
 
 TR=ZoneInfo("America/New_York")
@@ -87,10 +88,11 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     # same cohort cutoff is computed with prior volumes only.
     todo=[s for s in selected if s not in state["historical"] and s in series]
     complete=0
+    discovery_receipts=[]
     if market_ready:
         cutoffs={}
         for i,day in enumerate(sessions):
-            if not start<=day<=cutoff or i<61:continue
+            if i<61:continue
             vals=[]
             for s in selected:
                 rows=series.get(s,{})
@@ -116,7 +118,9 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             if sum(valid(series[sym].get(x)) for x in sessions if start<=x<=cutoff)<.8*sum(start<=x<=cutoff for x in sessions):continue
             build_panel(sym,series[sym],market,sessions,start,cutoff,split,cutoffs,panel)
             panel_done[sym]=True
-    if market_ready:state["cursor"]+=len(selected)
+    if market_ready:
+        if cutoffs:discovery_receipts=discover(state,series,market,sessions,selected,cutoffs,start,cutoff,split)
+        state["cursor"]+=len(selected)
     # Capture financial reports and ownership changes prospectively, no historical publication inference.
     events=[e for e in disclosures if clock(now)-clock(e["published_at"])<=timedelta(days=7)]; source=Counter()
     archive=state.setdefault("event_context_archive",{})
@@ -149,9 +153,11 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     cooldown=state.get("news_fallback_cooldown_until")
     fallback_budget=0 if cooldown and clock(now)<clock(cooldown) else 2
     if not fallback_budget:source["news_fallback_cooldown"]+=1
+    cycle_snapshots={}
     for s in fund:
         try:
             snap,ticker=snapshot_loader(s)
+            cycle_snapshots[s]=snap
             if snap["metrics"] or any(v is not None for v in snap["structure"].values()):
                 old=state["snapshots"].get(s)
                 captured=clock_now().isoformat()
@@ -193,12 +199,13 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         try:
             if register(state,e,observed,obs_day,f,s in low if threshold is not None and f else None):
                 eid=key(VERSION,s,e["id"]);p=state["pending"][eid]
+                discovery_event(state,e,f,p,events,today,cycle_snapshots.get(s,{}))
                 # nearest prior turnover from same selection; not known-event-free controls.
                 if f:
                     peers=[q for q in selected if q!=s and q in f_latest and q not in {x["symbol"] for x in events}]
                     p["controls"]=sorted(peers,key=lambda q:abs(math.log(f_latest[q]["turnover"]/f["turnover"])))[:3]
                 registrations.append({"id":eid,"symbol":s,"family":p["family"],"tier":p["tier"],"materiality":p["materiality"],
-                                      "registered":p["registered"],"attribution":"NOT_ESTABLISHED"})
+                                      "registered":p["registered"],"discovery_rule_ids":[r["id"] for r in p.get("price_rules",[])],"attribution":"NOT_ESTABLISHED"})
             event_by_symbol.setdefault(s,[]).append(e)
             context_id=key("context",s,e["id"])
             archive.setdefault(context_id,{"symbol":s,"family":e["family"],"tier":e["tier"],
@@ -216,6 +223,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     for sym in sorted(low):
         f=f_latest[sym]
         active=[(rid,r) for rid,r in active_price if matches(r,f)]
+        active.extend(discovery_price(state,series,market,sessions,sym))
         if not active:continue
         eid=key("price-prospective",sym,d)
         if eid in state["event_seen"] or len(state["pending"])>=2500:continue
@@ -297,7 +305,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     if len(samples)>3000:
         # Raw outcome receipts remain immutable.
         for k in sorted(samples,key=lambda k:samples[k]["exit"])[:-3000]:del samples[k]
-    report={"evaluation_policy":POLICY,"pbo_dsr":pbo_dsr(state.get("pbo_panel",{}),catalog,net_aligned=True),"ml":ml_evaluation(samples),"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":len(active_price),"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
+    report={"discovery":discovery_overview(state),"evaluation_policy":POLICY,"pbo_dsr":pbo_dsr(state.get("pbo_panel",{}),catalog,net_aligned=True),"ml":ml_evaluation(samples),"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":len(active_price),"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
             "last_completed_session":d,"benchmark_ready":market_ready,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[{"id":key(VERSION,r),**r} for r in rules()],
@@ -306,7 +314,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             "price_ever":sum("last_price" in x for x in coverage.values()),"status":"PARTIAL_OR_STALE" if not market_ready or len(available)<.75*len(asked) else "PRICE_COHORT_READY",
             "sec_observed_events":len(disclosures),"shocks":shocks,
             "research_only":True,"trade_authorized":False,"causality_proven":False}
-    return report,{"schema":VERSION,"asof":iso(observed),"registrations":registrations,"settled":settled,"shocks":shocks,"archival_events":hist_events}
+    return report,{"schema":VERSION,"asof":iso(observed),"registrations":registrations,"settled":settled,"shocks":shocks,"archival_events":hist_events,"discovery":discovery_receipts}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--dir",default="out/fsi");a=p.parse_args()

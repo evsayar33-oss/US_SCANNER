@@ -37,3 +37,51 @@ Intraday partial coverage is explicitly logged. If IWM is fresh, the cohort
 rotation advances even if individual securities are sparse/ineligible;
 the 75% alert gate is unchanged. If IWM is unavailable, the cohort is
 retried. Per-symbol usable/check counters are persistent.
+
+## Continuous discovery engine (FSI_DISCOVERY_1)
+
+The original 60 price rules and their evidence are unchanged. A separate
+persistent frontier creates canonical, symbol-independent hypotheses from 32
+technical/price/liquidity features and 24 event/fundamental features, eight
+calculation methods (standard/robust z-score, percentile, relative change,
+median/mean distance, slope and volatility-adjusted change), 10/20/40/60
+observations, directional thresholds, both modeled directions and
+1/3/5/10/20-session outcomes. It constructs one to four conditions with
+AND, OR, majority or normalized mean-score combinations; missing feature
+values are never imputed. FVG, Fibonacci midpoint, cloud and volume-weighted
+price are OHLCV mathematical proxies, not direct order-book evidence.
+Public provider data is daily for this discovery lane; existing intraday
+radar is independent, not an exhaustive intraday strategy search.
+
+The search is bounded and resumable; deterministic grammar permutation
+does not materialize the Cartesian product. Each rule gets a canonical ID
+regardless of condition order or parent. A fresh cycle generates 4 price
+rules initially (adaptive 2–8 based on measured compute) plus 2 event
+rules, tests rolling cohorts and spends a bounded budget retrying unfinished
+rules. Each historical recipe freezes its own rolling two-year window and
+development/holdout boundary. Duplicate issuer-symbol sample rows in that
+window are not added twice. Three cohort cycles are an exploration sample,
+not the entire market; insufficient samples wait and are revisited, not
+counted as failures. Development-only success/failure generates alternative
+direction, horizon, method and threshold hypotheses with parent provenance;
+holdout results do not tune parameters. Positive candidates enter the same
+existing forward settlement mechanism from genuine future observations.
+Capacity-limited positives remain queued for rotating observation.
+
+Fundamental/event recipes combine source tier, event family, materiality,
+individual observed revenue/profit/EBITDA/debt/cash/equity/FCF changes,
+float, valuation, price/liquidity and related-event counts. They are
+registered only from actual timestamped events; missing current fundamentals
+are not inferred from later reports. Event rules that lack evidence return
+to the waiting queue. The existing archival official-disclosure association
+research is separate; current snapshots are not historic fundamental data.
+
+The report distinguishes generated recipes, evaluated windows, observations,
+waiting, failure, forward candidates and capacity. Each generation/completion
+is persisted in immutable FSI receipts; existing state is preserved. No
+finite engine can enumerate every conceivable future indicator or arbitrary
+mathematical formula; this grammar covers declared features, methods,
+conditions and horizons gradually, within free compute and data constraints.
+PBO/DSR for the original aligned rule panel remains separate; generated
+rules use the existing independent holdout and prospective outcome checks.
+No research status authorizes a trade.

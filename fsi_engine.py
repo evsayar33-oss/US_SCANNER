@@ -178,6 +178,9 @@ def settle(state,series,market,sessions,today):
             for pr in p.get("price_rules",[]):
                 if pr["horizon"]!=h:continue
                 rid="price:"+pr["id"]
+                dedup=key("price-forward-window",rid,sym,sessions[ix],h)
+                if dedup in state.setdefault("settled_windows",{}):continue
+                state["settled_windows"][dedup]=end
                 direction=pr["direction"]
                 add(state.setdefault("forward_stats",{}),rid,split,sym,end,result,direction)
                 if result:
@@ -191,7 +194,7 @@ def settle(state,series,market,sessions,today):
                     "positive":int(result["gross"]-result["index"]>70),"tier":p["tier"],"materiality":p.get("materiality"),
                     "pre_event_shock":p.get("pre_event_shock",False),"low_liquidity":p.get("low_liquidity",False)})
             receipts.append({"id":eid,"symbol":sym,"family":p["family"],"tier":p["tier"],"horizon":h,"entry":sessions[ix],"exit":end,
-                "outcome":result,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
+                "discovery_rule_ids":[r["id"] for r in p.get("price_rules",[]) if r["horizon"]==h and r["id"].startswith("discovery:")],"outcome":result,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
             p["horizons"].remove(h)
         if not p["horizons"]:del state["pending"][eid]
     return receipts
