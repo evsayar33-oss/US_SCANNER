@@ -37,7 +37,7 @@ def numeric(v):
 def daily(symbols, days=850):
     import yfinance as yf
     frame=yf.download(symbols,start=(datetime.now(timezone.utc)-timedelta(days=days)).date().isoformat(),interval="1d",auto_adjust=True,actions=False,
-                      progress=False,threads=4,timeout=12,group_by="ticker")
+                      progress=False,threads=4 if len(symbols)>1 else False,timeout=12,group_by="ticker")
     result={}
     for s in symbols:
         if s not in frame.columns.get_level_values(0):continue
