@@ -1,51 +1,10 @@
-name: US 15-minute liquidity radar
+name: Legacy technical radar (retired)
 on:
-  schedule:
-    - cron: '11,41 13-21 * * 1-5'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['intraday.py', '.github/workflows/intraday.yml']
 permissions:
-  contents: write
-concurrency:
-  group: us-intraday-state
-  cancel-in-progress: false
+  contents: read
 jobs:
-  radar:
-    if: github.ref_name == github.event.repository.default_branch
+  retired:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements.txt
-      - name: Mount independent state
-        run: |
-          set -euo pipefail
-          mkdir -p out/intraday
-          if git ls-remote --exit-code origin refs/heads/intraday-state >/dev/null; then
-            git fetch --depth=1 origin refs/heads/intraday-state
-            git worktree add --detach "$RUNNER_TEMP/radar" FETCH_HEAD
-            cp "$RUNNER_TEMP/radar/state.json" out/intraday/
-          else
-            code=$?
-            test "$code" = 2
-            git worktree add --detach "$RUNNER_TEMP/radar" HEAD
-            git -C "$RUNNER_TEMP/radar" switch --orphan intraday-init
-          fi
-      - run: python intraday.py
-      - name: Save only research observations
-        run: |
-          set -euo pipefail
-          store="$RUNNER_TEMP/radar"
-          cp out/intraday/*.json "$store/"
-          git -C "$store" config user.name 'github-actions[bot]'
-          git -C "$store" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C "$store" add state.json latest.json
-          if ! git -C "$store" diff --cached --quiet; then
-            git -C "$store" commit -m "Intraday observation ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
-            git -C "$store" push origin HEAD:refs/heads/intraday-state
-          fi
+      - run: echo "Retired by fundamental-only scope. Historical state is preserved; use FSI research."

@@ -103,12 +103,7 @@ def snapshot_events(sym,old,new,now):
         move=relative(a,b)
         if move is not None and abs(move)>=.02:
             events.append({"id":key("ownership",k,a,b,now[:10]),"symbol":sym,"family":"ownership","tier":"reported_snapshot",
-                           "published_at":now,"first_seen":now,"materiality":abs(move),"detail":k})
-    for k in ("trailingPE","priceToBook","enterpriseToEbitda"):
-        move=relative(new["structure"].get(k),old.get("structure",{}).get(k))
-        if move is not None and abs(move)>=.2:
-            events.append({"id":key("value",k,now[:10]),"symbol":sym,"family":"valuation","tier":"market_proxy",
-                           "published_at":now,"first_seen":now,"materiality":abs(move),"detail":k,"publication_known":False})
+                           "published_at":now,"first_seen":now,"materiality":abs(move),"directional_change":move,"detail":k})
     return events
 
 def news_events(sym, ticker, name, now):

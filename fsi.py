@@ -9,8 +9,8 @@ import argparse, json, math, os, time
 from universe import refresh
 from sec_source import SEC
 from fsi_engine import *
-from fsi_validation import POLICY, pbo_dsr, ml_evaluation, build_panel
-from fsi_discovery import evaluate as discover, attach_event as discovery_event, forward_price as discovery_price, overview as discovery_overview
+from fsi_validation import POLICY
+from fsi_discovery import evaluate as discover, attach_event as discovery_event, overview as discovery_overview
 from fsi_sources import daily, snapshot, snapshot_events, news_events, gdelt_news
 
 TR=ZoneInfo("America/New_York")
@@ -43,6 +43,7 @@ def persist(path,obj):
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc)):
     today=now.astimezone(TR).date().isoformat()
+    retire_legacy_pending(state)
     anchor=state["anchor"]; cutoff=(date.fromisoformat(anchor)-timedelta(days=1)).isoformat()
     start=(date.fromisoformat(anchor)-timedelta(days=730)).isoformat()
     split=(date.fromisoformat(anchor)-timedelta(days=180)).isoformat()
@@ -103,7 +104,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     # same cohort cutoff is computed with prior volumes only.
     todo=[s for s in selected if s not in state["historical"] and s in series]
     complete=0
-    discovery_receipts=[]
+    discovery_receipts=discover(state)
     if market_ready:
         cutoffs={}
         for i,day in enumerate(sessions):
@@ -120,23 +121,16 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             expected=[x for x in sessions if start<=x<=cutoff]
             usable=sum(valid(rows.get(x)) and valid(market.get(x)) for x in expected)
             if not expected or usable/len(expected)<.8:continue
-            counts=historical_scan(s,rows,market,sessions,start,cutoff,split,state["historical_stats"],cutoffs)
+            counts=historical_scan(s,rows,market,sessions,start,cutoff,split,state["historical_stats"],cutoffs,measure_rules=False)
             if not counts["valid_days"]:
                 state["historical"][s]={**counts,"status":"NO_LOW_LIQ_SAMPLE","coverage":round(usable/len(expected),3)}
             else:
                 state["historical"][s]={**counts,"status":"MEASURED","coverage":round(usable/len(expected),3)}
             complete+=1
-        panel=state.setdefault("pbo_panel",{})
-        panel_done=state.setdefault("pbo_panel_done",{})
-        for sym in selected:
-            if sym in panel_done or sym not in state["historical"] or sym not in series:continue
-            if sum(valid(series[sym].get(x)) for x in sessions if start<=x<=cutoff)<.8*sum(start<=x<=cutoff for x in sessions):continue
-            build_panel(sym,series[sym],market,sessions,start,cutoff,split,cutoffs,panel)
-            panel_done[sym]=True
     if market_ready:
-        if cutoffs:discovery_receipts=discover(state,series,market,sessions,selected,cutoffs,start,cutoff,split)
         state["cursor"]+=len(selected)
     # Capture financial reports and ownership changes prospectively, no historical publication inference.
+    disclosures=[e for e in disclosures if is_fundamental_event(e)]
     events=[e for e in disclosures if clock(now)-clock(e["published_at"])<=timedelta(days=7)]; source=Counter()
     archive=state.setdefault("event_context_archive",{})
     for e in disclosures:
@@ -155,11 +149,16 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         ix=next((i for i,x in enumerate(sessions) if x>seen),None)
         if ix is None or ix+max(HORIZONS)>len(sessions) or ix==0:continue
         if not window(series[sym],market,sessions,ix,1):continue
+        f=features(series[sym],market,sessions,ix-1) if ix>0 else None
+        # No current-day liquidity classification is substituted for historical eligibility.
+        refs=[v["turnover"] for q in selected if q in series and (v:=features(series[q],market,sessions,ix-1))]
+        c=cut(refs)
+        if f is None or c is None or f["turnover"]>c:continue
         marks=[]
         for h in HORIZONS:
             result=window(series[sym],market,sessions,ix,h)
             for direction in (1,-1):
-                add(state.setdefault("archival_event_stats",{}),f"{e['family']}:H{h}:D{direction}",cohort(sym),sym,sessions[ix],result,direction)
+                add(state.setdefault("archival_event_stats",{}),f"fundamental:{e['family']}:H{h}:D{direction}",cohort(sym),sym,sessions[ix],result,direction)
             marks.append({"horizon":h,"outcome":result})
         archived[eid]=True
         hist_events.append({"id":eid,"symbol":sym,"family":e["family"],"source_time":e.get("archival_observed_at",e["first_seen"]),"marks":marks,"status":"ARCHIVAL_ASSOCIATION_ONLY"})
@@ -207,6 +206,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     obs_day=observed.astimezone(TR).date().isoformat()
     # Never call a post-shock headline an antecedent; compare published time to
     # the START of the previous session conservatively, not the close.
+    events=[e for e in events if is_fundamental_event(e)]
     registrations=[];event_by_symbol={}
     for e in sorted(events,key=lambda x:-(x.get("materiality") or 0)):
         if e["symbol"] not in names:continue
@@ -220,36 +220,12 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                     peers=[q for q in selected if q!=s and q in f_latest and q not in {x["symbol"] for x in events}]
                     p["controls"]=sorted(peers,key=lambda q:abs(math.log(f_latest[q]["turnover"]/f["turnover"])))[:3]
                 registrations.append({"id":eid,"symbol":s,"family":p["family"],"tier":p["tier"],"materiality":p["materiality"],
-                                      "registered":p["registered"],"discovery_rule_ids":[r["id"] for r in p.get("price_rules",[])],"attribution":"NOT_ESTABLISHED"})
+                                      "registered":p["registered"],"discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[])],"attribution":"NOT_ESTABLISHED"})
             event_by_symbol.setdefault(s,[]).append(e)
             context_id=key("context",s,e["id"])
             archive.setdefault(context_id,{"symbol":s,"family":e["family"],"tier":e["tier"],
                 "published_at":e["published_at"],"first_seen":e["first_seen"]})
         except (ValueError,TypeError,KeyError):errors["invalid_event"]+=1
-    # A development-positive rule enters prospective observation even if an
-    # independent group is still too small. No retroactive entry or refitting.
-    active_price=[]
-    for r in rules():
-        rid=key(VERSION,r); parts=state["historical_stats"].get(rid,{})
-        dev=parts.get("development")
-        if not dev or summary(dev,"development")["status"]!="BROAD_SAMPLE_POSITIVE_SCREEN_ONLY":continue
-        if any(summary(parts[k],k)["status"]=="NO_PASS" for k in ("time_holdout","issuer_holdout") if k in parts):continue
-        active_price.append((rid,r))
-    for sym in sorted(low):
-        f=f_latest[sym]
-        active=[(rid,r) for rid,r in active_price if matches(r,f)]
-        active.extend(discovery_price(state,series,market,sessions,sym))
-        if not active:continue
-        eid=key("price-prospective",sym,d)
-        if eid in state["event_seen"] or len(state["pending"])>=2500:continue
-        # At most one registration per actual priced session and issuer.
-        state["event_seen"][eid]=iso(observed)
-        peers=[q for q in selected if q!=sym and q in f_latest]
-        controls=sorted(peers,key=lambda q:abs(math.log(f_latest[q]["turnover"]/f["turnover"])))[:3]
-        state["pending"][eid]={"symbol":sym,"signal_day":obs_day,"registered":iso(observed),"published_at":iso(observed),"first_seen":iso(observed),
-            "tier":"market_proxy","family":"technical","rules":[],"price_rules":[{"id":rid,"horizon":r["horizon"],"direction":r["direction"]} for rid,r in active],
-            "horizons":sorted({r["horizon"] for _,r in active}),"controls":controls,"pre_event_shock":shock(f),"low_liquidity":True,"materiality":None,"attribution":"NOT_ESTABLISHED"}
-        registrations.append({"id":eid,"symbol":sym,"family":"technical","tier":"market_proxy","registered":iso(observed),"price_rules":[rid for rid,_ in active],"attribution":"NOT_ESTABLISHED"})
     shocks=[]
     # Retrospective detection catches shocks between rotations, not just the latest day.
     for i in range(max(61,len(sessions)-20),len(sessions)):
@@ -262,7 +238,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             if state["last_shock_day"].get(s,"")>=day:continue
             state["last_shock_day"][s]=day
             midnight=datetime.combine(date.fromisoformat(day),datetime.min.time(),tzinfo=TR)
-            candidates=[e for e in archive.values() if e["symbol"]==s and midnight-timedelta(days=14)<=clock(e["published_at"])<midnight]
+            candidates=[e for e in archive.values() if e["symbol"]==s and is_fundamental_event(e) and midnight-timedelta(days=14)<=clock(e["published_at"])<midnight]
             before={e["family"] for e in candidates if clock(e["first_seen"])<midnight}
             retrospective={e["family"] for e in candidates}
             shocks.append({"symbol":s,"session":day,"captured":iso(observed),"index_excess_bps":round(f["excess"]*10000,2),"z":round(f["z"],2),
@@ -290,21 +266,12 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                     dest[block]=summary(item,block,control=field=="control_stats");del parts[block]
     for k,v in list(state.get("settled_windows",{}).items()):
         if (date.fromisoformat(today)-date.fromisoformat(v)).days>120:del state["settled_windows"][k]
-    report_stats={}
-    for rid,parts in state["historical_stats"].items():
-        report_stats[rid]={k:summary(v,k) for k,v in parts.items()}
-    # Discovery and both independent screens necessary; not an ACCEPT.
-    passing=[rid for rid,v in report_stats.items() if all(v.get(k,{}).get("status")=="BROAD_SAMPLE_POSITIVE_SCREEN_ONLY" for k in ("development","time_holdout","issuer_holdout"))]
-    forward={k:{**state.get("forward_archive",{}).get(k,{}),**{b:summary(v,b) for b,v in parts.items()}} for k,parts in state["forward_stats"].items()}
-    controls={k:{**state.get("control_archive",{}).get(k,{}),**{b:summary(v,b,control=True) for b,v in parts.items()}} for k,parts in state["control_stats"].items()}
+    report_stats={};passing=[]
+    forward={k:{**state.get("forward_archive",{}).get(k,{}),**{b:summary(v,b) for b,v in parts.items()}} for k,parts in state["forward_stats"].items() if k.startswith("fundamental:")}
+    controls={k:{**state.get("control_archive",{}).get(k,{}),**{b:summary(v,b,control=True) for b,v in parts.items()}} for k,parts in state["control_stats"].items() if k.startswith("fundamental:")}
     forward_candidates=[]
     # Keep archived V1 summaries readable, but do not count their legacy gate as V2 evidence.
     awaiting=[];mixed=[]
-    for rid,v in report_stats.items():
-        if v.get("development",{}).get("status")=="BROAD_SAMPLE_POSITIVE_SCREEN_ONLY":
-            checks=[v.get(k,{}).get("status","INSUFFICIENT") for k in ("issuer_holdout","time_holdout")]
-            if "NO_PASS" in checks:mixed.append(rid)
-            elif "INSUFFICIENT" in checks:awaiting.append(rid)
     current_block=(date.fromisoformat(today)-date.fromisoformat(anchor)).days//30
     for rid,blocks in forward.items():
         passed=[b for b,v in blocks.items() if int(b.split("_")[1])<=current_block-2 and
@@ -315,20 +282,15 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         total=sum(issuers.values())
         if len(passed)>=3 and len(passed)==len(measured) and len(issuers)>=12 and total and max(issuers.values())/total<=.25:forward_candidates.append(rid)
     # Keep full aggregate evidence in state, display only top-level coverage in latest.
-    catalog=[{"id":key(VERSION,r),**r} for r in rules()]
-    samples=state.setdefault("ml_samples",{})
-    if len(samples)>3000:
-        # Raw outcome receipts remain immutable.
-        for k in sorted(samples,key=lambda k:samples[k]["exit"])[:-3000]:del samples[k]
-    report={"discovery":discovery_overview(state),"evaluation_policy":POLICY,"pbo_dsr":pbo_dsr(state.get("pbo_panel",{}),catalog,net_aligned=True),"ml":ml_evaluation(samples),"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":len(active_price),"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
+    report={"discovery":discovery_overview(state),"evaluation_policy":POLICY,"pbo_dsr":{"status":"LEGACY_TECHNICAL_RETIRED"},"ml":{"status":"LEGACY_MIXED_FEATURES_RETIRED"},"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":0,"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
             "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
-            "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[{"id":key(VERSION,r),**r} for r in rules()],
-            "all_market_screen_candidates":passing,"forward_repeated_candidates_research_only":forward_candidates,"historical_results":report_stats,"forward_results":forward,"matched_control_results":controls,"archival_event_results":{k:{b:summary(v) for b,v in parts.items()} for k,parts in state.get("archival_event_stats",{}).items()},
-            "pending":len(state["pending"]),"source_counts":dict(source),"source_errors":dict(errors),"fundamental_ever":sum("last_fundamental" in x for x in coverage.values()),
+            "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
+            "all_market_screen_candidates":passing,"forward_repeated_candidates_research_only":forward_candidates,"historical_results":report_stats,"forward_results":forward,"matched_control_results":controls,"archival_event_results":{k:{b:summary(v) for b,v in parts.items()} for k,parts in state.get("archival_event_stats",{}).items() if k.startswith("fundamental:")},
+            "fundamental_shock_outcomes":state.get("fundamental_shock_outcomes",{}),"retired_pending_count":len(state.get("retired_pending",{})),"pending":len(state["pending"]),"source_counts":dict(source),"source_errors":dict(errors),"fundamental_ever":sum("last_fundamental" in x for x in coverage.values()),
             "price_ever":sum("last_price" in x for x in coverage.values()),"status":"PARTIAL_OR_STALE" if not market_ready or len(available)<.75*len(asked) else "PRICE_COHORT_READY",
             "sec_observed_events":len(disclosures),"shocks":shocks,
-            "research_only":True,"trade_authorized":False,"causality_proven":False}
+            "research_scope":"FUNDAMENTAL_ONLY","research_only":True,"trade_authorized":False,"causality_proven":False}
     return report,{"schema":VERSION,"asof":iso(observed),"registrations":registrations,"settled":settled,"shocks":shocks,"archival_events":hist_events,"discovery":discovery_receipts}
 
 def main():
