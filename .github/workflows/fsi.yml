@@ -1,0 +1,68 @@
+name: US FSI — market-wide fundamental shock research
+on:
+  schedule:
+    - cron: '19 8,13,17,22 * * 1-5'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['**.py', 'requirements.txt', 'universe_seed.txt', '.github/workflows/fsi.yml']
+permissions:
+  contents: write
+concurrency:
+  group: us-fsi-state
+  cancel-in-progress: false
+jobs:
+  research:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - name: Mount independent preserved FSI state
+        run: |
+          set -euo pipefail
+          mkdir -p out/fsi
+          if git ls-remote --exit-code origin refs/heads/fsi-state > "$RUNNER_TEMP/fsi-branch"; then
+            git fetch --depth=1 origin refs/heads/fsi-state
+            git worktree add --detach "$RUNNER_TEMP/fsi-store" FETCH_HEAD
+            cp "$RUNNER_TEMP/fsi-store/state.json" out/fsi/state.json
+          else
+            code=$?
+            test "$code" = 2
+            git worktree add --detach "$RUNNER_TEMP/fsi-store" HEAD
+            git -C "$RUNNER_TEMP/fsi-store" switch --orphan fsi-state-init
+          fi
+      - name: Research and settle independently timed observations
+        env:
+          SEC_CONTACT_EMAIL: ${{ secrets.SEC_CONTACT_EMAIL }}
+        run: python fsi.py
+      - name: Notify only new evidence or sustained critical incidents
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python fsi_notify.py out/fsi
+      - name: Persist only research aggregates and derived receipts
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/fsi-store"
+          cp out/fsi/state.json out/fsi/latest.json "$store/"
+          git -C "$store" config user.name 'github-actions[bot]'
+          git -C "$store" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$store" add state.json latest.json
+          if python -c 'import json,sys;r=json.load(open("out/fsi/receipt.json"));sys.exit(not any(r[k] for k in ("registrations","settled","shocks","archival_events")))'; then
+            month=$(date -u +%Y-%m)
+            path="receipts/$month/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+            mkdir -p "$store/receipts/$month"
+            test ! -e "$store/$path"
+            cp out/fsi/receipt.json "$store/$path"
+            git -C "$store" add "$path"
+          fi
+          if ! git -C "$store" diff --cached --quiet; then
+            git -C "$store" commit -m "FSI research ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
+            git -C "$store" push origin HEAD:refs/heads/fsi-state
+          fi
