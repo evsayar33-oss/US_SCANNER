@@ -64,6 +64,21 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         series={};errors["price_"+type(exc).__name__]+=1
     market=series.get(INDEX,{})
     d=sessions[-1] if sessions else None
+    benchmark_recovery="NOT_NEEDED"
+    # A failed batch index request must not freeze the research frontier.
+    # Retry the identical benchmark in isolation; never mix benchmark identities.
+    if d and not valid(market.get(d)):
+        benchmark_recovery="UNAVAILABLE"
+        for attempt in range(2):
+            try:
+                candidate=price_loader([INDEX]).get(INDEX,{})
+                if valid(candidate.get(d)):
+                    series[INDEX]=market=candidate
+                    benchmark_recovery="RECOVERED"
+                    break
+            except Exception as exc:
+                errors["benchmark_retry_"+type(exc).__name__]+=1
+        if benchmark_recovery=="UNAVAILABLE":errors["benchmark_missing_after_retry"]+=1
     market_ready=bool(d and valid(market.get(d)))
     macro={}
     if len(sessions)>1:
@@ -306,7 +321,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         # Raw outcome receipts remain immutable.
         for k in sorted(samples,key=lambda k:samples[k]["exit"])[:-3000]:del samples[k]
     report={"discovery":discovery_overview(state),"evaluation_policy":POLICY,"pbo_dsr":pbo_dsr(state.get("pbo_panel",{}),catalog,net_aligned=True),"ml":ml_evaluation(samples),"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":len(active_price),"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
-            "last_completed_session":d,"benchmark_ready":market_ready,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
+            "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[{"id":key(VERSION,r),**r} for r in rules()],
             "all_market_screen_candidates":passing,"forward_repeated_candidates_research_only":forward_candidates,"historical_results":report_stats,"forward_results":forward,"matched_control_results":controls,"archival_event_results":{k:{b:summary(v) for b,v in parts.items()} for k,parts in state.get("archival_event_stats",{}).items()},
