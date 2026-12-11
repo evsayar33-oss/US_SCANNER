@@ -69,7 +69,9 @@ def mutation(r,kind,origin="development_failure"):
     elif kind=="family":child["family"]=EVENT_FAMILIES[(EVENT_FAMILIES.index(r["family"])+1)%len(EVENT_FAMILIES)]
     elif kind=="method" and child["conditions"]:
         c=child["conditions"][0];m=methods(c["feature"]);c["method"]=m[(m.index(c["method"])+1)%len(m)]
-    elif kind=="relax" and child["conditions"]:child["conditions"][0]["threshold"]=round(child["conditions"][0]["threshold"]*.75,6)
+    elif kind in ("relax","tighten") and child["conditions"]:
+        c=child["conditions"][0];base=THRESHOLDS[c["feature"]]
+        c["threshold"]=round(max(min(base)/4,min(max(base)*4,c["threshold"]*(.75 if kind=="relax" else 1.25))),6)
     elif kind=="drop" and child["conditions"]:
         child["conditions"].pop()
         if len(child["conditions"])<=1:child["mode"]="all"
@@ -104,7 +106,8 @@ def evaluate(state,*unused):
         results={"paired_windows":n,"shock_rate_uplift":uplift,"status":"NO_PASS" if failed else "POSITIVE_EXPLORATORY" if enough else "INSUFFICIENT"}
         status="DEVELOPMENT_NO_PASS" if failed else "WAITING_OR_INDEPENDENT_EVIDENCE"
         if failed:
-            for kind in ("reverse","horizon","method","relax","drop","family"):
+            count(s,"development_no_pass")
+            for kind in ("reverse","horizon","method","relax","tighten","drop","family"):
                 c=mutation(r,kind)
                 if c and c["id"] not in s["seen"] and len(s["mutations"])<MAX_MUTATIONS and not any(x["id"]==c["id"] for x in s["mutations"]):s["mutations"].append(c)
         else:s["event_waiting"][rid]=r
@@ -169,7 +172,11 @@ def attach_event(state,e,f,p,events,today,snapshot_override=None):
 
 def overview(state):
     s=init(state)
-    return {"version":VERSION,"research_scope":"FUNDAMENTAL_ONLY","cycle":s["cycle"],"counts":s["counts"],"frontier":s["cursor"],
+    # A resource cap or an unfinished/insufficient candidate is not exhaustion.
+    status="CAPACITY_REVIEW_REQUIRED" if len(s["seen"])>=MAX_SEEN else "RESEARCH_IN_PROGRESS"
+    return {"research_continuation":{"status":status,"all_combinations_exhausted":False,
+            "on_verified_exhaustion_without_positive":"NEW_THRESHOLDS_CALCULATIONS_EVENTS_OR_SEPARATE_TECHNICAL_RESEARCH",
+            "technical_entry_enabled":False},"version":VERSION,"research_scope":"FUNDAMENTAL_ONLY","cycle":s["cycle"],"counts":s["counts"],"frontier":s["cursor"],
         "active_price":0,"price_feature_count":0,"active_event":len(s["event_active"]),"forward_price":0,"event_waiting":len(s["event_waiting"]),
         "mutation_queue":len(s["mutations"]),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
         "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],"trade_authorized":False}
