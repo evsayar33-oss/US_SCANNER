@@ -34,10 +34,35 @@ def _matches(values, conditions):
                for name, threshold in conditions)
 
 
+def _legacy_owner_clock(cid, item, owners):
+    """Recover a missing clock only if the original candidate identity proves it."""
+    event = item["event"]
+    snapshot = owners.get(item["symbol"], {}).get(item["source"], {})
+    candidates = [snapshot.get("observed_at"), item.get("signal")]
+    for value in candidates:
+        if not isinstance(value, str):
+            continue
+        try:
+            seen = clock(value)
+            if max(clock(event["first_seen"]), seen) != clock(item["signal"]):
+                continue
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        # Older candidate IDs used the rotating hypothesis family/tier, not
+        # necessarily the event labels. Match the exact durable identity.
+        if any(cid == key(VERSION, event["id"], item["symbol"], item["source"],
+                          value, family, tier, item["conditions"])
+               for family in EVENT_FAMILIES for tier in EVENT_TIERS):
+            return value
+    return None
+
+
 def register_cycle(state, events, observed, day, selected, features):
     now = clock(observed)
     book = state_for(state)
     book["cycle"] += 1
+    book.setdefault("queue_expired", 0)
+    unverified = book.setdefault("legacy_clock_unverified", {})
     cache = book["event_cache"]
     for event in events:
         if event.get("family") not in EVENT_FAMILIES or event.get("tier") not in EVENT_TIERS:
@@ -60,6 +85,14 @@ def register_cycle(state, events, observed, day, selected, features):
             del cache[eid]
 
     owners = state.get("ownership_research", {}).get("snapshots", {})
+    # Old unverified records stay available for exact identity recovery.
+    for cid, item in list(unverified.items()):
+        if len(book["queue"]) >= MAX_QUEUE:
+            break
+        value = _legacy_owner_clock(cid, item, owners)
+        if value is not None:
+            book["queue"][cid] = {**item, "owner_observed_at": value}
+            del unverified[cid]
     hypotheses = catalog()
     if not hypotheses:
         return []
@@ -92,7 +125,7 @@ def register_cycle(state, events, observed, day, selected, features):
                 signal = max(event_seen, owner_seen)
                 candidate_id = key(VERSION, event["id"], event["symbol"], source,
                                    snapshot["observed_at"], family, tier, conditions)
-                if candidate_id in book["registered"] or candidate_id in book["queue"]:
+                if candidate_id in book["registered"] or candidate_id in book["queue"] or candidate_id in unverified:
                     continue
                 if len(book["queue"]) >= MAX_QUEUE:
                     book["overflow"] += 1
@@ -110,8 +143,16 @@ def register_cycle(state, events, observed, day, selected, features):
     for cid in list(book["queue"]):
         item = book["queue"][cid]
         event = item["event"]
-        if (now - clock(event["first_seen"]) > WINDOW or
-                now - clock(item["owner_observed_at"]) > WINDOW):
+        if not item.get("owner_observed_at"):
+            value = _legacy_owner_clock(cid, item, owners)
+            if value is None:
+                unverified[cid] = item
+                del book["queue"][cid]
+                continue
+            item["owner_observed_at"] = value
+        owner_seen = clock(item["owner_observed_at"])
+        if (owner_seen > now or clock(event["first_seen"]) > now or
+                now - clock(event["first_seen"]) > WINDOW or now - owner_seen > WINDOW):
             del book["queue"][cid]
             book["queue_expired"] += 1
             continue
@@ -176,6 +217,7 @@ def overview(state):
         "deferred_composites": len(book.get("queue", {})),
         "queue_overflow": book.get("overflow", 0),
         "expired_deferred_composites": book.get("queue_expired", 0),
+        "legacy_clock_unverified_composites": len(book.get("legacy_clock_unverified", {})),
         "combination_scope": "fundamental event family × source-specific ownership/supply conditions",
         "attribution": "NOT_ESTABLISHED",
         "trade_authorized": False,
