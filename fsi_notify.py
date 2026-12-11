@@ -9,7 +9,7 @@ def notification(report,state):
     health=report.get("disclosure_status","")
     critical=[]
     if report.get("status")=="PARTIAL_OR_STALE":critical.append("PRICE_COHORT")
-    if health in ("SEC_SOURCE_UNAVAILABLE","SEC_PARTIAL"):critical.append("SEC_FEED")
+    if health in ("SEC_SOURCE_UNAVAILABLE","SEC_PARTIAL","SEC_CORE_COOLDOWN"):critical.append("SEC_FEED")
     previous=state.setdefault("notice",{})
     incident=key(critical) if critical else None
     previous["streak"]=previous.get("streak",0)+1 if incident and incident==previous.get("incident") else int(bool(incident))
