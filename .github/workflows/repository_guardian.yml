@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'fix/guardian-*']
-    paths: ['scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
+    paths: ['.github/workflows/fsi.yml', 'scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
   pull_request:
-    paths: ['scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
+    paths: ['.github/workflows/fsi.yml', 'scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
 permissions:
   contents: read
 concurrency:

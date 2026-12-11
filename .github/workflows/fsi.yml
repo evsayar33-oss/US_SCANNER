@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 24
     steps:
       - uses: actions/checkout@v4
+      - name: Start bounded research resource telemetry
+        continue-on-error: true
+        run: python3 scripts/resource_probe.py start
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -77,3 +80,9 @@ jobs:
             git -C "$store" commit -m "FSI research ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
             git -C "$store" push origin HEAD:refs/heads/fsi-state
           fi
+      - name: Report actual research runner headroom
+        if: always()
+        continue-on-error: true
+        run: |
+          probe="$RUNNER_TEMP/repo-resource-$GITHUB_RUN_ID-$GITHUB_JOB/probe.py"
+          if test -f "$probe"; then python3 "$probe" finish; else echo "::warning::Resource telemetry unavailable"; fi

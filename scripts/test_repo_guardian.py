@@ -180,6 +180,9 @@ class GuardianTests(unittest.TestCase):
             report=guardian.audit('a/b',True)
             self.assertEqual(report['status'],'ok')
             self.assertEqual(report['archive_pending'],0)
+            self.assertEqual(report['metrics']['fsi_state_bytes'],100)
+            self.assertEqual(report['metrics']['fsi_max_receipt_bytes'],10)
+            self.assertEqual(report['metrics']['fsi_receipt_count'],1)
             self.assertEqual(preserve.call_args.args[1]['id'],2)
             self.assertEqual([a['id'] for a in report['archives']],[1,2])
 

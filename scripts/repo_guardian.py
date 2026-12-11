@@ -678,12 +678,13 @@ def audit(repo, apply=False, archive=True):
         metrics["fsi_receipt_bytes"] = sum(v for k,v in files.items() if k.startswith("receipts/"))
         metrics["fsi_receipt_count"] = sum(1 for k in files if k.startswith("receipts/"))
         metrics["fsi_latest_bytes"] = files.get("latest.json",0)
+        metrics["fsi_max_receipt_bytes"] = max((v for k,v in files.items() if k.startswith("receipts/")),default=0)
         if not metrics["fsi_state_bytes"] or not metrics["fsi_latest_bytes"]:
             raise ValueError("missing FSI state")
         report["fsi_checkpoint"] = {"commit":fs,"format":"manifest" if "checkpoint.json" in files else "legacy_unsealed"}
     except Exception as exc:
         errors.append(f"FSI state capacity: {type(exc).__name__}")
-    limits.update(fsi_state_bytes=96*MIB,fsi_latest_bytes=25*MIB,fsi_receipt_bytes=400*MIB)
+    limits.update(fsi_state_bytes=96*MIB,fsi_latest_bytes=24000000,fsi_max_receipt_bytes=24000000,fsi_receipt_bytes=400*MIB)
     report["operational_warning_budgets"] = limits
     alerts.extend(threshold_alerts(metrics, limits, previous, now))
     # Inspect every branch's tree without checking out or downloading data/history.
