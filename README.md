@@ -42,3 +42,17 @@ Amaç küçük/sığ tahtalarda olağandışı fiyat hareketlerine eşlik eden v
 ### Seans genelinde fiyat kapsamı
 
 SEC, finansal raporlar, uzun geçmiş ve eşleşmiş kontroller mevcut çekirdekte kalır. Çekirdek ve endeks hazırsa fiyat-şok ölçümü güncel listeye ait ve aynı seans için henüz denenmemiş adayları tarar: en çok 240 ek sembol, 24'lük gruplar; her grupta en çok altı slot önceden düşük işlem değerli olarak gözlenen hisselere ayrılır. Diğer slotlar en eski denemeden başlar. Kaynak hatası, düşük grup kapsamı veya süre bütçesi yeni ek grupları durdurur. `latest.json → price_coverage` tur ve seans genelindeki benzersiz fiyat kapsamını ayrı gösterir. Ek fiyatlar temel giriş girdisi, yeni SEC okuması veya tamamlanmış bir temel test değildir.
+
+### Dynamic fundamental research focus
+
+The broad price rotation remains intact for discovery and cross-sectional controls.
+The existing fundamental request cap now reserves at least one quarter (rounded
+up) for rotating exploration; up to the remaining slots prioritize fresh low-turnover
+proxy issuers and up to two existing low-liquidity pending issuers. Unused target
+slots return to exploration. The pool is refreshed from valid core and wider prices,
+expires after ten calendar days without a valid classification, and does not impose
+a permanent symbol exclusion. Failed fundamental requests advance the fair queue
+without claiming data success. The latest report includes `fundamental_focus` counts
+and selected symbols. Turnover is a liquidity proxy, not observed order-book depth
+or a new technical entry/exit signal. Historical evidence and prospective acceptance
+criteria remain unchanged.
