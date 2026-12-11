@@ -1,0 +1,47 @@
+import unittest
+from datetime import date,timedelta
+from fsi_exit import simulate, observe, POLICIES, overview, VERSION
+from fsi_engine import register,settle
+
+def path():
+    days=[(date(2026,1,1)+timedelta(days=i)).isoformat() for i in range(100)]
+    market={d:(100.,101.,99.,100.,1000.) for d in days}
+    rows=dict(market)
+    # Close up 8%; next opening gaps down; bracket never assumes prior close fill.
+    rows[days[61]]=(100.,109.,99.,108.,1000.)
+    rows[days[62]]=(104.,105.,103.,104.,1000.)
+    return days,rows,market
+
+class ExitResearch(unittest.TestCase):
+    def test_gap_and_direction(self):
+        ds,r,m=path();days=ds[61:81]
+        p={"kind":"bracket","target":600,"stop":200}
+        a=simulate(p,r,m,days,1)
+        self.assertEqual(a["exit"],days[1]);self.assertEqual(a["reason"],"TARGET");self.assertAlmostEqual(a["gross_bps"],400)
+        b=simulate(p,r,m,days,-1)
+        self.assertEqual(b["reason"],"STOP");self.assertAlmostEqual(b["gross_bps"],-400)
+    def test_observed_reversal_only(self):
+        ds,r,m=path();days=ds[61:81]
+        p={"symbol":"A","registered":ds[60]+"T12:00:00+00:00","signal_day":ds[60],"exit_research":{"adverse_events":[]}}
+        e={"symbol":"A","family":"financial","tier":"reported_snapshot","detail":"debt","directional_change":.2,"id":"X","first_seen":days[1]+"T12:00:00+00:00"}
+        observe(p,e,e["first_seen"],days[1]);observe(p,e,e["first_seen"],days[1])
+        self.assertEqual(len(p["exit_research"]["adverse_events"]),1)
+        a=simulate({"kind":"fundamental"},r,m,days,1,p["exit_research"]["adverse_events"])
+        self.assertEqual(a["exit"],days[2]);self.assertEqual(a["reason"],"FUNDAMENTAL_REVERSAL")
+        self.assertEqual(simulate({"kind":"fundamental"},r,m,days,-1,p["exit_research"]["adverse_events"])["reason"],"TIME_CAP")
+    def test_actual_settlement_and_no_duplicate(self):
+        ds,r,m=path();now=ds[60]+"T12:00:00+00:00"
+        state={"anchor":ds[0]}
+        e={"symbol":"A","family":"financial","tier":"reported_snapshot","id":"x","first_seen":now,"published_at":now}
+        self.assertTrue(register(state,e,now,ds[60],low=True))
+        p=next(iter(state["pending"].values()));self.assertEqual(p["exit_research"]["version"],VERSION)
+        receipts=settle(state,{"A":r},m,ds,ds[81])
+        x=next(x["exit_research"] for x in receipts if x["horizon"]==20)
+        self.assertEqual(len(x["policies"]),2*len(POLICIES))
+        self.assertEqual(overview(state)["measured_direction_windows"],2)
+        self.assertFalse(settle(state,{"A":r},m,ds,ds[81]))
+        self.assertEqual(overview(state)["measured_direction_windows"],2)
+    def test_missing_does_not_assume_fill(self):
+        ds,r,m=path();days=ds[61:81];del r[days[1]]
+        self.assertIsNone(simulate({"kind":"time","h":1},r,m,days,1))
+if __name__=="__main__":unittest.main()
