@@ -24,7 +24,7 @@ def state_for(state):
     return state.setdefault("motor_synthesis", {
         "version": VERSION, "cycle": 0, "cursor": 0, "event_cache": {},
         "queue": {}, "registered": {}, "tested_rule_ids": {},
-        "evaluated": 0, "matched": 0, "deferred": 0, "overflow": 0,
+        "evaluated": 0, "matched": 0, "deferred": 0, "overflow": 0, "queue_expired": 0,
         "tested_source_rule_ids": {},
     })
 
@@ -100,6 +100,7 @@ def register_cycle(state, events, observed, day, selected, features):
                 book["queue"][candidate_id] = {
                     "event": event, "source": source, "values": values,
                     "conditions": conditions, "signal": signal.isoformat(),
+                    "owner_observed_at": snapshot["observed_at"],
                     "signal_day": day, "symbol": event["symbol"],
                     "low_liquidity": False,
                 }
@@ -107,14 +108,19 @@ def register_cycle(state, events, observed, day, selected, features):
     receipts = []
     pending = state.setdefault("pending", {})
     for cid in list(book["queue"]):
+        item = book["queue"][cid]
+        event = item["event"]
+        if (now - clock(event["first_seen"]) > WINDOW or
+                now - clock(item["owner_observed_at"]) > WINDOW):
+            del book["queue"][cid]
+            book["queue_expired"] += 1
+            continue
         if len(receipts) >= MAX_REGISTRATIONS_PER_CYCLE or len(pending) >= MAX_PENDING:
             book["deferred"] += 1
             break
-        item = book["queue"][cid]
         if cid in book["registered"]:
             del book["queue"][cid]
             continue
-        event = item["event"]
         symbol = item["symbol"]
         peers = [s for s in selected if s != symbol and s in features]
         if symbol in features and features[symbol].get("turnover", 0) > 0:
@@ -128,9 +134,9 @@ def register_cycle(state, events, observed, day, selected, features):
                  for h in (5, 10, 20) for direction in (1, -1)]
         pending_id = key(VERSION, cid)
         p = {
-            "symbol": symbol, "signal_day": item["signal_day"],
+            "symbol": symbol, "signal_day": day,
             "registered": now.isoformat(), "published_at": event["published_at"],
-            "first_seen": item["signal"], "tier": event["tier"],
+            "first_seen": now.isoformat(), "tier": event["tier"],
             "family": "motor_synthesis", "fundamental_scope": True,
             "ownership_scope": True, "rules": [], "fundamental_rules": rules,
             "horizons": [5, 10, 20], "low_liquidity": item["low_liquidity"],
@@ -150,7 +156,8 @@ def register_cycle(state, events, observed, day, selected, features):
                          "event_family": event["family"], "event_tier": event["tier"],
                          "ownership_source": item["source"], "conditions": item["conditions"],
                          "rule_ids": [r["id"] for r in rules],
-                         "signal_at": item["signal"], "attribution": "NOT_ESTABLISHED"})
+                         "signal_at": now.isoformat(), "source_observations_at": item["signal"],
+                         "attribution": "NOT_ESTABLISHED"})
     return receipts
 
 
@@ -168,6 +175,7 @@ def overview(state):
         "registered_composites": len(book.get("registered", {})),
         "deferred_composites": len(book.get("queue", {})),
         "queue_overflow": book.get("overflow", 0),
+        "expired_deferred_composites": book.get("queue_expired", 0),
         "combination_scope": "fundamental event family × source-specific ownership/supply conditions",
         "attribution": "NOT_ESTABLISHED",
         "trade_authorized": False,
