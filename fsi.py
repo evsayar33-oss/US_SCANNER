@@ -10,6 +10,7 @@ from universe import refresh
 from sec_source import SEC,collect as collect_sec
 from fsi_engine import *
 from fsi_validation import POLICY
+from scripts.fsi_checkpoint import require_capacity
 import fsi_focus as focus
 import fsi_ownership as ownership
 import fsi_synthesis as synthesis
@@ -43,7 +44,8 @@ def rotate(names,cursor,n):
 
 def persist(path,obj):
     raw=json.dumps(obj,sort_keys=True,allow_nan=False,separators=(",",":"))
-    if len(raw.encode())>MAX_STATE:raise ValueError("FSI_STATE_CAPACITY: checkpoint preserved; no evidence silently deleted")
+    if path.name == "state.json":require_capacity(len(raw.encode())+1, path.parent)
+    elif len(raw.encode())>MAX_STATE:raise ValueError("FSI_REPORT_CAPACITY: checkpoint preserved; no evidence silently deleted")
     tmp=path.with_suffix(".tmp");tmp.write_text(raw+"\n");tmp.replace(path)
 
 def recent_prices(symbols):
