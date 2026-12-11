@@ -2,7 +2,7 @@
 
 **Aktif kapsam: yalnız temel analiz.** `FSI_FUNDAMENTAL_DISCOVERY_2`.
 
-Amaç küçük/sığ tahtalarda olağandışı fiyat hareketlerine eşlik eden veya öncülük eden şirket ve ekonomik olayları endeks geneli araştırmaktır. Teknik indikatör stratejisi, fiyat/hacim kombinasyonu veya otomatik emir yoktur. Fiyat, işlem hacmi ve endeks sadece likidite evrenini, şokları, karşılaştırmalı getirileri ve olay sonrası etkiyi ölçer; hipotez girdisi değildir. Likidite, önceki işlem değerinden elde edilen yaklaşık ölçümdür, gerçek emir defteri derinliği değildir.
+Amaç küçük/sığ tahtalarda olağandışı fiyat hareketlerine eşlik eden veya öncülük eden şirket ve ekonomik olayları endeks geneli araştırmaktır. Teknik indikatör stratejisi, fiyat/hacim kombinasyonu veya otomatik emir yoktur. Fiyat, işlem hacmi ve endeks likidite evrenini, şokları, karşılaştırmalı getirileri ve olay sonrası etkiyi ölçer. Giriş hipotezi girdisi değildir; kayıtlı çıkış politikalarında risk ve fiyat yolu ölçümü ayrıca yapılır. Likidite, önceki işlem değerinden elde edilen yaklaşık ölçümdür, gerçek emir defteri derinliği değildir.
 
 ## Otonom araştırma
 - Açıklama, finansal rapor, sözleşme, ortaklık, regülasyon, değerleme haberi ve makro olay aileleri; kaynak türleri ayrı tutulur. Teknik haberler, fiyat kaynaklı çarpan değişimleri ve belirsiz olaylar temel hipotez olarak kullanılmaz.
@@ -11,6 +11,16 @@ Amaç küçük/sığ tahtalarda olağandışı fiyat hareketlerine eşlik eden v
 - Eksik veri sinyal değildir. Yeni sonuçlar gerçek gözlem zamanından itibaren kaydedilir. Kaynağın hangi tarihte erişilebilir olduğu bilinmeyen bilançolar geriye taşınmaz. Geçmiş kaynak olayları ayrı arşivsel ilişki çalışmasıdır; nedensellik kanıtı değildir.
 - Başarısız hipotezlerin alternatifleri yalnız geliştirme hisselerinden elde edilen kanıtla üretilir; bağımsız hisseler, zaman blokları ve eşleşmiş kontroller sonuç doğrulaması içindir. Fiyat şoku sıklığı, yönü, karşılaştırmalı getiri ve örnek sayısı kaydedilir. Yetersiz veri geri dönüş kuyruğuna girer. Sınırlar: 256 aktif ve 100.000 benzersiz aday; sonsuz formül veya kârlılık garantisi yoktur.
 - Eski teknik keşif, sabit 60 fiyat hipotezi, teknik PBO/DSR, karışık girdili ML ve bağımsız teknik radar çalışmaları emekli edildi. Önceki kanıtlar ve tamamlanmamış eski kayıtlar `retired_discovery`, `retired_pending` ve eski durum dallarında saklanır; yeni temel kanıtlarla birleştirilmez. Yeni temel hipotezlerde PBO/DSR için hizalanmış yeterli veri henüz yoktur.
+
+## Kalıcı araştırma talimatı
+- Makul ve tanımlı araştırma evreninin bütün erişilebilir kombinasyonları yeterli veri ile gerçekten ölçülmüş, bekleyen bağımsız doğrulamalar bitmiş ve hiçbir pozitif sonuç kalmamışsa araştırma durmaz. Yeni eşikler, hesaplamalar, olay türleri ve yeni değişkenler denenir. Temel aileler önceliklidir; bu koşul kanıtlanırsa teknik göstergeler ve temel olayla sentezleri de ayrı, yeni sürümlü bir araştırma hattı olarak denenebilir. Teknik girişler mevcut temel hatta otomatik karıştırılmaz; bu koşullu genişleme bir sonraki araştırma sürümünün görevidir.
+- Eksik veri, bekleyen sonuç, işlem bütçesi veya kapasite sınırı bütün olasılıkların tükendiğinin kanıtı değildir. Pozitif sonuç üretmek için doğrulama eşikleri gevşetilmez; hipotez eşikleri değiştirilir, eski kanıtlar korunur. Yeni bağımsız ileri ölçüm gerekir.
+
+## Çıkış araştırması (FSI_EXIT_1)
+- Aynı temel giriş olayında iki yön ayrı ölçülür: 1/3/5/10/20 seans sabit tutma; farklı zarar durdur/kâr al çiftleri; hareketli kâr koruma; üç seansta ilerleme yoksa çıkış; sonradan gözlenen ters yönlü finansal değişim; temel değişim ve hareketli koruma birleşimi.
+- Politikalar yeni temel olay kaydında dondurulur. Geçmiş kayıtlar sessizce yeni stratejiye dönüştürülmez. Tam 20 seans yolları olgunlaşınca aynı örnekler üzerinde ölçüm yapılır. Gün sonu tetikleyicisi sonraki seans açılışından hesaplanır; fiyat boşlukları gerçekleşen açılışa yansır. Sabit süre sonu kapanışı önceden belirlenir. Gün içi gerçekleşme, tavan/taban veya satış emri garantisi verilmez.
+- Kaynağı zamanında gözlenen ters finansal değişim çıkış hipotezidir; belirsiz haber yönü uydurulmaz. Maliyetler 35/70/150 baz puan, endekse göre fazla getiri, 20 günlük sabit çıkışa göre fark, kapanış bazlı olumsuz/olumlu hareket, tutma süresi ve çıkış nedeni kaydedilir.
+- Sonuçlar kaynak ve olay ailesi, yön, geliştirme/bağımsız hisse grubu ve zaman bloğuna ayrılır. Aynı olayın alternatifleri kıyaslanır. Aday yalnız geliştirme grubunda sıralanır; bağımsız hisse grubunun sonucu ayrı doğrulanır, yeni aday seçmek için kullanılmaz. Kanıt birikmeden kazanan veya işlem onayı verilmez. Likidite ve açığa satışın fiilen mümkün olması doğrulanmadığından iki yön yalnız araştırma amaçlıdır.
 
 ## Çalıştırma ve kayıt
 - [Aktif FSI kayıtları](../../tree/fsi-state), [GitHub Actions](../../actions).

@@ -10,6 +10,7 @@ from universe import refresh
 from sec_source import SEC
 from fsi_engine import *
 from fsi_validation import POLICY
+from fsi_exit import observe as observe_exit, overview as exit_overview
 from fsi_discovery import evaluate as discover, attach_event as discovery_event, overview as discovery_overview
 from fsi_sources import daily, snapshot, snapshot_events, news_events, gdelt_news
 
@@ -207,6 +208,11 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     # Never call a post-shock headline an antecedent; compare published time to
     # the START of the previous session conservatively, not the close.
     events=[e for e in events if is_fundamental_event(e)]
+    # Feed only genuinely observed subsequent fundamental changes to existing
+    # registered exit policies; no retrospective statement timing.
+    for p in state["pending"].values():
+        for e in events:
+            observe_exit(p,e,observed,obs_day)
     registrations=[];event_by_symbol={}
     for e in sorted(events,key=lambda x:-(x.get("materiality") or 0)):
         if e["symbol"] not in names:continue
@@ -220,7 +226,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                     peers=[q for q in selected if q!=s and q in f_latest and q not in {x["symbol"] for x in events}]
                     p["controls"]=sorted(peers,key=lambda q:abs(math.log(f_latest[q]["turnover"]/f["turnover"])))[:3]
                 registrations.append({"id":eid,"symbol":s,"family":p["family"],"tier":p["tier"],"materiality":p["materiality"],
-                                      "registered":p["registered"],"discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[])],"attribution":"NOT_ESTABLISHED"})
+                                      "registered":p["registered"],"exit_research_version":p.get("exit_research",{}).get("version"),"exit_policy_ids":[r["id"] for r in p.get("exit_research",{}).get("policies",[])],"discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[])],"attribution":"NOT_ESTABLISHED"})
             event_by_symbol.setdefault(s,[]).append(e)
             context_id=key("context",s,e["id"])
             archive.setdefault(context_id,{"symbol":s,"family":e["family"],"tier":e["tier"],
@@ -282,7 +288,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         total=sum(issuers.values())
         if len(passed)>=3 and len(passed)==len(measured) and len(issuers)>=12 and total and max(issuers.values())/total<=.25:forward_candidates.append(rid)
     # Keep full aggregate evidence in state, display only top-level coverage in latest.
-    report={"discovery":discovery_overview(state),"evaluation_policy":POLICY,"pbo_dsr":{"status":"LEGACY_TECHNICAL_RETIRED"},"ml":{"status":"LEGACY_MIXED_FEATURES_RETIRED"},"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":0,"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
+    report={"discovery":discovery_overview(state),"exit_research":exit_overview(state),"evaluation_policy":POLICY,"pbo_dsr":{"status":"LEGACY_TECHNICAL_RETIRED"},"ml":{"status":"LEGACY_MIXED_FEATURES_RETIRED"},"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":0,"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
             "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
