@@ -1,0 +1,113 @@
+name: Repository Guardian (capacity and schedules)
+on:
+  schedule:
+    - cron: '49 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main, 'fix/guardian-*']
+    paths: ['.github/workflows/fsi.yml', 'scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
+  pull_request:
+    paths: ['.github/workflows/fsi.yml', 'scripts/fsi_checkpoint.py', 'tests/test_fsi_checkpoint.py', 'scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
+permissions:
+  contents: read
+concurrency:
+  group: repository-guardian-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start bounded resource telemetry
+        continue-on-error: true
+        run: python3 scripts/resource_probe.py start
+      - run: python3 scripts/test_repo_guardian.py
+      - run: python3 scripts/test_critical_incidents.py
+      - run: python3 -m unittest discover -s tests -p test_fsi_checkpoint.py -v
+      - uses: actions/checkout@v4
+        with:
+          ref: fsi-state
+          path: .fsi-verified
+          persist-credentials: false
+          sparse-checkout: |
+            /state.json
+            /checkpoint.json
+            /checkpoint/
+            /latest.json
+            /receipts/
+          sparse-checkout-cone-mode: false
+      - name: Verify actual persisted FSI state without running research
+        run: |
+          python3 scripts/fsi_checkpoint.py restore .fsi-verified "$RUNNER_TEMP/verified-fsi-state.json"
+          python3 - <<'PY'
+          import json, os, shutil, tempfile
+          from pathlib import Path
+          from scripts.fsi_checkpoint import digest, pack, restore
+          path=Path(os.environ['RUNNER_TEMP'])/'verified-fsi-state.json'
+          state=json.loads(path.read_text())
+          assert isinstance(state,dict) and 'version' in state and 'pending' in state and 'anchor' in state
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d); store=root/'store'; store.mkdir()
+              shutil.copyfile('.fsi-verified/latest.json',store/'latest.json')
+              pack(path,store)
+              import scripts.fsi_checkpoint as codec
+              codec.SPLIT_AT=1; codec.SHARD_BYTES=1024*1024
+              pack(path,store)
+              assert restore(store,root/'replay.json')=='SHA256_VERIFIED'
+              assert digest(path)==digest(root/'replay.json')
+          print('FSI_REAL_STATE',path.stat().st_size,digest(path))
+          PY
+      - name: Report runner capacity
+        if: always()
+        continue-on-error: true
+        run: |
+          probe="$RUNNER_TEMP/repo-resource-$GITHUB_RUN_ID-$GITHUB_JOB/probe.py"
+          if test -f "$probe"; then python3 "$probe" finish; else echo "::warning::Resource telemetry unavailable"; fi
+  audit:
+    needs: tests
+    if: >-
+      always() && !cancelled() && github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (needs.tests.result == 'success' || needs.tests.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: critical-incidents
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Start bounded resource telemetry
+        continue-on-error: true
+        run: python3 scripts/resource_probe.py start
+      - name: Measure capacity, preserve expiring evidence and recover inactivity
+        id: guardian
+        if: needs.tests.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/repo_guardian.py --apply
+      - name: Record persistent critical audit incidents
+        if: >-
+          always() && !cancelled() && (needs.tests.result == 'failure' ||
+          steps.guardian.outcome == 'success' || steps.guardian.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUARDIAN_OUTCOME: ${{ needs.tests.result == 'failure' && 'failure' || steps.guardian.outcome }}
+          CRITICAL_REPORT_MODE: telegram
+          CRITICAL_TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CRITICAL_TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 scripts/critical_incidents.py --guardian
+      - name: Report runner capacity
+        if: always()
+        continue-on-error: true
+        run: |
+          probe="$RUNNER_TEMP/repo-resource-$GITHUB_RUN_ID-$GITHUB_JOB/probe.py"
+          if test -f "$probe"; then python3 "$probe" finish; else echo "::warning::Resource telemetry unavailable"; fi

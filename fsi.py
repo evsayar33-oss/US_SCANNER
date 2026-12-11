@@ -18,6 +18,7 @@ TR=ZoneInfo("America/New_York")
 BATCH=80
 FUND_BATCH=12
 MAX_STATE=30_000_000
+from scripts.fsi_checkpoint import require_capacity
 
 def iso(t):return t.isoformat()
 
@@ -39,7 +40,8 @@ def rotate(names,cursor,n):
 
 def persist(path,obj):
     raw=json.dumps(obj,sort_keys=True,allow_nan=False,separators=(",",":"))
-    if len(raw.encode())>MAX_STATE:raise ValueError("FSI_STATE_CAPACITY: checkpoint preserved; no evidence silently deleted")
+    if path.name == "state.json":require_capacity(len(raw.encode())+1, path.parent)
+    elif len(raw.encode())>MAX_STATE:raise ValueError("FSI_REPORT_CAPACITY: checkpoint preserved; no evidence silently deleted")
     tmp=path.with_suffix(".tmp");tmp.write_text(raw+"\n");tmp.replace(path)
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc)):
