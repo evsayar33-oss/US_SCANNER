@@ -80,7 +80,7 @@ def snapshot(ticker):
     # Failures of one adapter must not discard statement observations.
     try: info=t.get_info() or {}
     except Exception:info={}
-    float_data={k:numeric(info.get(k)) for k in ("floatShares","sharesOutstanding","marketCap","trailingPE","priceToBook","enterpriseToEbitda")}
+    float_data={k:numeric(info.get(k)) for k in ("floatShares","sharesOutstanding","heldPercentInsiders","heldPercentInstitutions","marketCap","trailingPE","priceToBook","enterpriseToEbitda")}
     name=info.get("longName") or info.get("shortName") or ""
     return {"metrics":metrics,"structure":float_data,"name":str(name)[:160]}, t
 
