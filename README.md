@@ -90,3 +90,8 @@ are verified published historical archive options, not claimed as integrated
 live feeds. 13F data is lagged and requires class/CUSIP mapping and duplicate
 manager treatment before it becomes usable. No retroactive filing timestamp
 from an unverified archive.
+
+
+## Motorlar arası sentez
+
+Her döngü temel olay motoru ile sahiplik/arz motorunun eşzamanlı, aynı ihraççıya ait ve ileriye dönük gözlemlerini ayrı bir sentez araştırma ailesinde birleştirir. Kapsam, dönüşümlü test kuyruğu, veri saati, çıkış ölçümü ve sınırlar için [MOTOR_SYNTHESIS.md](docs/MOTOR_SYNTHESIS.md) dosyasına bakın. Bu araştırma işlem sinyali veya nedensellik iddiası üretmez.

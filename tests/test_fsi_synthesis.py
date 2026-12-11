@@ -1,0 +1,50 @@
+import unittest
+from datetime import datetime, timezone, timedelta
+from fsi_synthesis import catalog, register_cycle, overview
+from fsi_ownership import catalog as ownership_catalog
+
+
+class MotorSynthesisTests(unittest.TestCase):
+    def test_catalog_is_full_event_by_ownership_cross_product(self):
+        self.assertEqual(len(catalog()), 6 * 3 * len(ownership_catalog()))
+        self.assertEqual(len({(f, t, c) for f, t, c in catalog()}), len(catalog()))
+
+    def test_same_issuer_event_and_fresh_ownership_register_composite(self):
+        now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
+        seen = (now - timedelta(minutes=5)).isoformat()
+        state = {"ownership_research": {"snapshots": {
+            "AAA.IS": {"YAHOO": {"observed_at": seen, "values": {"nonfloat_proxy": .8}}}
+        }}, "pending": {}}
+        event = {"id": "evt-1", "symbol": "AAA.IS", "family": "financial",
+                 "tier": "authorized_disclosure", "published_at": seen,
+                 "first_seen": seen, "materiality": .2}
+        receipts = register_cycle(state, [event], now, "2026-12-11",
+                                  ["AAA.IS", "BBB.IS"],
+                                  {"AAA.IS": {"turnover": 100}, "BBB.IS": {"turnover": 105}})
+        self.assertTrue(receipts)
+        self.assertTrue(all(r["event_family"] == "financial" for r in receipts))
+        self.assertEqual(len(state["pending"]), len(receipts))
+        p = next(iter(state["pending"].values()))
+        self.assertTrue(p["synthesis_scope"])
+        self.assertEqual(len(p["fundamental_rules"]), 6)
+        self.assertFalse(p["low_liquidity"])
+        self.assertEqual(p["attribution"], "NOT_ESTABLISHED")
+        self.assertGreater(overview(state)["catalog_hypotheses"], 7000)
+
+    def test_future_or_stale_ownership_is_not_joined(self):
+        now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
+        event = {"id": "evt-2", "symbol": "AAA.IS", "family": "financial",
+                 "tier": "reported_snapshot", "published_at": now.isoformat(),
+                 "first_seen": now.isoformat()}
+        for observed in ((now + timedelta(minutes=1)).isoformat(),
+                         (now - timedelta(days=30)).isoformat()):
+            state = {"ownership_research": {"snapshots": {
+                "AAA.IS": {"YAHOO": {"observed_at": observed, "values": {"nonfloat_proxy": .8}}}
+            }}, "pending": {}}
+            out = register_cycle(state, [event], now, "2026-12-11", [], {})
+            self.assertEqual(out, [])
+            self.assertEqual(state["pending"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
