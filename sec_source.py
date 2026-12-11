@@ -21,13 +21,13 @@ class SEC:
     def __init__(self,email=None,loader=None):
         self.email=(email if email is not None else os.getenv("SEC_CONTACT_EMAIL","")).strip()
         self.ready=bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",self.email))
-        self.loader=loader;self.last=0.;self.blocked=False
+        self.loader=loader;self.last=0.;self.blocked=False;self.errors={}
     def get(self,url,as_text=False):
         if not self.ready or self.blocked:raise ValueError("SEC_NOT_READY")
-        if self.loader:return self.loader(url)
         time.sleep(max(0,.25-(time.monotonic()-self.last)));self.last=time.monotonic()
-        req=Request(url,headers={"User-Agent":"US Scanner personal research "+self.email,"Accept":"application/json"})
+        req=Request(url,headers={"User-Agent":"US Scanner personal research "+self.email,"Accept":"text/plain, */*" if as_text else "application/json"})
         try:
+            if self.loader:return self.loader(url)
             with urlopen(req,timeout=15) as r:raw=r.read(30_000_001)
         except HTTPError as e:
             if e.code in (403,429):self.blocked=True
@@ -53,7 +53,8 @@ class SEC:
         facts={}
         if with_facts:
             try:facts=self.get("https://data.sec.gov/api/xbrl/companyfacts/CIK"+cik+".json").get("facts",{}).get("us-gaap",{})
-            except Exception:pass
+            except Exception as exc:
+                k="facts_"+error_code(exc);self.errors[k]=self.errors.get(k,0)+1
         return parse_filings(symbol,cik,recent,facts,now)
 
 def magnitude(facts,acc,filing):
@@ -113,3 +114,72 @@ def parse_index(text):
         if len(parts)!=5 or not parts[0].isdigit():continue
         if parts[2].removesuffix("/A") in FORMS:out.add(str(int(parts[0])).zfill(10))
     return out
+
+def error_code(exc):
+    return "HTTP_"+str(exc.code) if isinstance(exc,HTTPError) else type(exc).__name__
+
+def collect(sec,state,members,targets,now):
+    """Company submissions are the core source; the daily index only adds priority.
+    A denial stops all SEC requests in that cycle. Optional index failures are
+    isolated, with a persisted cooldown for that optional resource.
+    """
+    from collections import Counter
+    from zoneinfo import ZoneInfo
+    now=clock(now);day=now.astimezone(ZoneInfo("America/New_York")).date();today=day.isoformat()
+    errors=Counter();events=[];ok=0;index_status="NOT_ATTEMPTED"
+    if not sec.ready:return events,0,"SEC_CONTACT_NOT_CONFIGURED",errors,index_status
+    until=state.get("sec_core_cooldown_until")
+    if until and clock(until)>now:return events,0,"SEC_CORE_COOLDOWN",errors,index_status
+    if state.get("sec_map_date")!=today:
+        try:state["sec_map"]=sec.mapping();state["sec_map_date"]=today
+        except Exception as exc:errors["mapping_"+error_code(exc)]+=1
+    mapping=state.get("sec_map",{})
+    queue=state.setdefault("sec_queue",{});days=state.setdefault("sec_index_days",{})
+    for ds in list(days):
+        if (day-date.fromisoformat(ds)).days>45:del days[ds]
+    for sym,ds in list(queue.items()):
+        if (day-date.fromisoformat(ds)).days>30:del queue[sym]
+    # Previously discovered priorities cannot starve the independent base rotation.
+    priority=[s for s in sorted(queue,key=lambda s:(queue[s],s)) if s not in targets][:12]
+    for sym in list(dict.fromkeys(list(targets)+priority)):
+        if sec.blocked:break
+        if sym not in mapping:continue
+        try:
+            events.extend(sec.events(sym,mapping[sym],datetime.now(timezone.utc).isoformat(),with_facts=sym not in priority))
+            ok+=1;queue.pop(sym,None)
+        except Exception as exc:errors["submissions_"+error_code(exc)]+=1
+    errors.update(sec.errors)
+    core_blocked=sec.blocked
+    if core_blocked:
+        state["sec_core_cooldown_until"]=(now+timedelta(hours=12)).isoformat()
+        index_status="NOT_ATTEMPTED_CORE_DENIED"
+    elif not mapping:
+        index_status="NOT_ATTEMPTED_NO_MAPPING"
+    else:
+        until=state.get("sec_index_cooldown_until")
+        if until and clock(until)>now:index_status="COOLDOWN"
+        else:
+            index_status="READY"
+            reverse={}
+            for sym,cik in mapping.items():
+                if sym in members:reverse.setdefault(cik,[]).append(sym)
+            for offset in range(1,6):
+                dd=day-timedelta(days=offset);ds=dd.isoformat()
+                if dd.weekday()>=5 or ds in days:continue
+                try:
+                    ciks=sec.index(dd);days[ds]=len(ciks)
+                    for cik in ciks:
+                        for sym in reverse.get(cik,[]):queue.setdefault(sym,ds)
+                except Exception as exc:
+                    errors["index_"+error_code(exc)]+=1;index_status="PARTIAL"
+                    if sec.blocked:
+                        # Do not attempt further requests after a 403/429. Index
+                        # is optional and will not be retried on each cycle.
+                        state["sec_index_cooldown_until"]=(now+timedelta(days=7)).isoformat()
+                        index_status="DENIED_COOLDOWN";break
+    core_errors=any(not k.startswith("index_") for k in errors)
+    status=("SEC_PARTIAL" if ok and (core_errors or core_blocked) else
+            "SEC_READY" if ok and index_status=="READY" else
+            "SEC_CORE_READY_INDEX_DEFERRED" if ok else
+            "SEC_SOURCE_UNAVAILABLE" if core_errors or core_blocked or not mapping else "SEC_NO_MATCHING_ISSUERS")
+    return events,ok,status,errors,index_status
