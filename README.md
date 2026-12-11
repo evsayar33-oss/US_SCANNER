@@ -38,3 +38,7 @@ Amaç küçük/sığ tahtalarda olağandışı fiyat hareketlerine eşlik eden v
 - EDGAR şirket başvurusu (data.sec.gov/submissions) ana kaynaktır. Şirket XBRL verisi ayrı ölçülür; günlük master endeksi yalnız öncelik kuyruğu için isteğe bağlıdır ve şirket sorgularından sonra denenir.
 - Günlük liste 403/429 verirse o tur SEC istekleri sonlandırılır ve yalnız bu isteğe bağlı listenin sonraki denemesi yedi güne ertelenir. Çekirdek kaynak engellenirse 12 saat beklenir. Erişim kısıtı aşılmaz; resmi API ve gerçek iletişim e-postası kullanılır.
 - SEC_CORE_READY_INDEX_DEFERRED: şirket başvuruları çalıştı, günlük indeks ertelendi. SEC_PARTIAL: çekirdek kaynakta kısmi hata. SEC_CORE_COOLDOWN: erişim sınırı nedeniyle bekleme. HTTP durum kodu raporlanır. Önceki CIK haritası korunur; geçmiş grup kimlikleri değiştirilmez.
+
+### Seans genelinde fiyat kapsamı
+
+SEC, finansal raporlar, uzun geçmiş ve eşleşmiş kontroller mevcut çekirdekte kalır. Çekirdek ve endeks hazırsa fiyat-şok ölçümü güncel listeye ait ve aynı seans için henüz denenmemiş adayları tarar: en çok 240 ek sembol, 24'lük gruplar; her grupta en çok altı slot önceden düşük işlem değerli olarak gözlenen hisselere ayrılır. Diğer slotlar en eski denemeden başlar. Kaynak hatası, düşük grup kapsamı veya süre bütçesi yeni ek grupları durdurur. `latest.json → price_coverage` tur ve seans genelindeki benzersiz fiyat kapsamını ayrı gösterir. Ek fiyatlar temel giriş girdisi, yeni SEC okuması veya tamamlanmış bir temel test değildir.

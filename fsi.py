@@ -10,6 +10,7 @@ from universe import refresh
 from sec_source import SEC,collect as collect_sec
 from fsi_engine import *
 from fsi_validation import POLICY
+import fsi_breadth as breadth
 from fsi_exit import observe as observe_exit, overview as exit_overview
 from fsi_discovery import evaluate as discover, attach_event as discovery_event, overview as discovery_overview
 from fsi_sources import daily, snapshot, snapshot_events, news_events, gdelt_news
@@ -42,7 +43,12 @@ def persist(path,obj):
     if len(raw.encode())>MAX_STATE:raise ValueError("FSI_STATE_CAPACITY: checkpoint preserved; no evidence silently deleted")
     tmp=path.with_suffix(".tmp");tmp.write_text(raw+"\n");tmp.replace(path)
 
-def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc)):
+def recent_prices(symbols):
+    return daily(symbols,days=150)
+
+
+def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc),
+              breadth_loader=None, breadth_universe=None):
     today=now.astimezone(TR).date().isoformat()
     retire_legacy_pending(state)
     anchor=state["anchor"]; cutoff=(date.fromisoformat(anchor)-timedelta(days=1)).isoformat()
@@ -100,6 +106,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     for s in asked:
         item=coverage.setdefault(s,{})
         item["checked"]=today
+        if d:item["price_attempt_session"]=d
         if s in available:item["last_price"]=d
     # Historical archive bounds are fixed at inception. Each issuer enters once;
     # same cohort cutoff is computed with prior volumes only.
@@ -232,6 +239,28 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             archive.setdefault(context_id,{"symbol":s,"family":e["family"],"tier":e["tier"],
                 "published_at":e["published_at"],"first_seen":e["first_seen"]})
         except (ValueError,TypeError,KeyError):errors["invalid_event"]+=1
+    # Run after SEC/Yahoo fundamentals, and do not feed wide prices back into
+    # their research, historical cohort, or pending-event settlement.
+    wide_names=names if breadth_universe is None else breadth_universe
+    if not market_ready or not asked or len(available)/len(asked)<breadth.MIN_READY:
+        wide_series, wide, wide_status={}, [], "CORE_NOT_READY"
+    else:
+        wide_series, wide, wide_status=breadth.collect(wide_names,asked,coverage,d,breadth_loader)
+    wide_verified={s for s in wide if valid(wide_series.get(s,{}).get(d))}
+    for s in wide:
+        item=coverage.setdefault(s,{})
+        item["checked"]=today
+        item["price_attempt_session"]=d
+        if s in wide_verified:item["last_price"]=d
+    if threshold is not None:
+        wide_liquid={s:f for s in wide_verified
+                     if (f:=features(wide_series[s],market,sessions,len(sessions)-1))}
+        for s in (*f_latest.keys(), *wide_liquid.keys()):
+            item=coverage[s]
+            if s in low or (s in wide_liquid and wide_liquid[s]["turnover"]<=threshold):
+                item["low_liquidity_session"]=d
+            else:
+                item.pop("low_liquidity_session",None)
     shocks=[]
     # Retrospective detection catches shocks between rotations, not just the latest day.
     for i in range(max(61,len(sessions)-20),len(sessions)):
@@ -239,7 +268,9 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         feats={s:f for s in selected if s in series and (f:=features(series[s],market,sessions,i))}
         c=cut([v["turnover"] for v in feats.values()])
         if c is None:continue
-        for s,f in feats.items():
+        wide_feats={s:f for s in wide if s in wide_series and
+                    (f:=features(wide_series[s],market,sessions,i))}
+        for s,f in (feats|wide_feats).items():
             if f["turnover"]>c or not shock(f):continue
             if state["last_shock_day"].get(s,"")>=day:continue
             state["last_shock_day"][s]=day
@@ -288,7 +319,13 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         total=sum(issuers.values())
         if len(passed)>=3 and len(passed)==len(measured) and len(issuers)>=12 and total and max(issuers.values())/total<=.25:forward_candidates.append(rid)
     # Keep full aggregate evidence in state, display only top-level coverage in latest.
-    report={"discovery":discovery_overview(state),"exit_research":exit_overview(state),"evaluation_policy":POLICY,"pbo_dsr":{"status":"LEGACY_TECHNICAL_RETIRED"},"ml":{"status":"LEGACY_MIXED_FEATURES_RETIRED"},"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":0,"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked),"price_fresh":len(available),
+    report={"discovery":discovery_overview(state),"exit_research":exit_overview(state),"evaluation_policy":POLICY,"pbo_dsr":{"status":"LEGACY_TECHNICAL_RETIRED"},"ml":{"status":"LEGACY_MIXED_FEATURES_RETIRED"},"screen_waiting_for_evidence":awaiting,"screen_mixed_or_failed_holdout":mixed,"price_forward_rules_active":0,"schema":VERSION,"asof":iso(observed),"universe_candidates":len(names),"asked":len(asked)+len(wide),"price_fresh":len(available)+len(wide_verified),
+            "price_coverage":{"session":d,"core_requested":len(asked),"core_verified":len(available),
+                              "wider_requested":len(wide),"wider_verified":len(wide_verified),
+                              "wider_status":wide_status,"wider_cap":breadth.BATCH*breadth.BATCHES,
+                              "session_unique_requested":sum(bool(d and (coverage.get(s,{}).get("price_attempt_session")==d or
+                                    coverage.get(s,{}).get("last_price")==d)) for s in names),
+                              "session_unique_verified":sum(bool(d and coverage.get(s,{}).get("last_price")==d) for s in names)},
             "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
@@ -325,7 +362,8 @@ def main():
         groups.setdefault(sym,"CIK:"+state["sec_map"][sym] if sym in state.get("sec_map",{}) else ("NAME:"+name if name else sym))
     ISSUER_GROUPS.clear();ISSUER_GROUPS.update(groups)
     now=datetime.now(timezone.utc)
-    report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events)
+    report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events,
+                             breadth_loader=recent_prices,breadth_universe=[s for s in ring if s in members])
     report.update({"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),
