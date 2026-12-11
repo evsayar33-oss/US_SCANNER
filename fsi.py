@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import argparse, json, math, os, time
 
 from universe import refresh
-from sec_source import SEC
+from sec_source import SEC,collect as collect_sec
 from fsi_engine import *
 from fsi_validation import POLICY
 from fsi_exit import observe as observe_exit, overview as exit_overview
@@ -18,7 +18,6 @@ TR=ZoneInfo("America/New_York")
 BATCH=80
 FUND_BATCH=12
 MAX_STATE=30_000_000
-from scripts.fsi_checkpoint import require_capacity
 
 def iso(t):return t.isoformat()
 
@@ -40,8 +39,7 @@ def rotate(names,cursor,n):
 
 def persist(path,obj):
     raw=json.dumps(obj,sort_keys=True,allow_nan=False,separators=(",",":"))
-    if path.name == "state.json":require_capacity(len(raw.encode())+1, path.parent)
-    elif len(raw.encode())>MAX_STATE:raise ValueError("FSI_REPORT_CAPACITY: checkpoint preserved; no evidence silently deleted")
+    if len(raw.encode())>MAX_STATE:raise ValueError("FSI_STATE_CAPACITY: checkpoint preserved; no evidence silently deleted")
     tmp=path.with_suffix(".tmp");tmp.write_text(raw+"\n");tmp.replace(path)
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc)):
@@ -315,47 +313,8 @@ def main():
         ring.extend(sorted(members,key=lambda s:key("rotation",s)))
     else:
         ring.extend(sorted(set(members)-set(ring),key=lambda s:key("rotation",s)))
-    sec=SEC();events=[];errors=Counter();sec_ok=0
-    status="SEC_CONTACT_NOT_CONFIGURED"
-    if sec.ready:
-        status="SEC_SOURCE_UNAVAILABLE"
-        try:
-            if state.get("sec_map_date")!=today:
-                state["sec_map"]=sec.mapping();state["sec_map_date"]=today
-            mapping=state.get("sec_map",{})
-            targets=rotate(ring,state["fund_cursor"],FUND_BATCH)
-            # Daily filing index is a discovery queue, not an event timestamp. Preserve
-            # fair base rotation and add priority issuers with actual filings.
-            queue=state.setdefault("sec_queue",{})
-            days=state.setdefault("sec_index_days",{})
-            reverse={}
-            for sym,cik in mapping.items():
-                if sym in members:reverse.setdefault(cik,[]).append(sym)
-            for offset in range(1,6):
-                dd=now.astimezone(TR).date()-timedelta(days=offset)
-                ds=dd.isoformat()
-                if dd.weekday()>=5 or ds in days or sec.blocked:continue
-                try:
-                    ciks=sec.index(dd);days[ds]=len(ciks)
-                    for cik in ciks:
-                        for sym in reverse.get(cik,[]):queue.setdefault(sym,ds)
-                except Exception as exc:errors["index_"+type(exc).__name__]+=1
-            for ds in list(days):
-                if (now.astimezone(TR).date()-date.fromisoformat(ds)).days>45:del days[ds]
-            for sym,ds in list(queue.items()):
-                if (now.astimezone(TR).date()-date.fromisoformat(ds)).days>30:del queue[sym]
-            priority=[s for s in sorted(queue,key=lambda s:(queue[s],s)) if s not in targets][:12]
-            targets+=priority
-            # Reuse stable issuer split when CIK is known; no retroactive split changes.
-            for sym in targets:
-                if sym not in mapping:continue
-                if sec.blocked:break
-                try:
-                    events.extend(sec.events(sym,mapping[sym],iso(datetime.now(timezone.utc)),with_facts=sym not in priority))
-                    sec_ok+=1;queue.pop(sym,None)
-                except Exception as exc:errors[type(exc).__name__]+=1
-            status="SEC_PARTIAL" if errors or sec.blocked else ("SEC_READY" if sec_ok else "SEC_NO_MATCHING_ISSUERS")
-        except Exception as exc:errors[type(exc).__name__]+=1
+    sec=SEC()
+    events,sec_ok,status,errors,index_status=collect_sec(sec,state,members,rotate(ring,state["fund_cursor"],FUND_BATCH),now)
     # Freeze per-symbol issuer identity once. Class-name stripping is a proxy
     # when CIK is unavailable, and is retained for comparability.
     import re
@@ -367,7 +326,7 @@ def main():
     ISSUER_GROUPS.clear();ISSUER_GROUPS.update(groups)
     now=datetime.now(timezone.utc)
     report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events)
-    report.update({"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),
+    report.update({"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),
                    "current_membership_only_not_point_in_time":True,"issuer_identity_policy":"FROZEN_CIK_OR_NAME_PROXY"})
