@@ -70,5 +70,29 @@ class MotorSynthesisTests(unittest.TestCase):
             self.assertEqual(state["pending"], {})
 
 
+
+    def test_legacy_queue_clock_is_recovered_or_preserved_without_fabrication(self):
+        from fsi_synthesis import VERSION, state_for
+        from fsi_engine import key
+        now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
+        seen = (now - timedelta(hours=1)).isoformat()
+        event = {"id":"legacy", "symbol":"AAA", "family":"financial",
+                 "tier":"reported_snapshot", "published_at":seen, "first_seen":seen}
+        conditions = [["nonfloat_proxy", .5]]
+        item = {"event":event, "source":"YAHOO", "values":{"nonfloat_proxy":.8},
+                "conditions":conditions, "signal":seen, "signal_day":"2026-12-10",
+                "symbol":"AAA", "low_liquidity":False}
+        state = {"pending":{}}
+        book = state_for(state)
+        book.pop("queue_expired")
+        cid = key(VERSION,event["id"],"AAA","YAHOO",seen,"financial","reported_snapshot",conditions)
+        book["queue"] = {cid:dict(item), "unverifiable":dict(item)}
+        receipts = register_cycle(state, [], now, "2026-12-11", [], {})
+        self.assertEqual(len(receipts),1)
+        self.assertEqual(next(iter(state["pending"].values()))["first_seen"],now.isoformat())
+        self.assertEqual(book["legacy_clock_unverified"]["unverifiable"],item)
+        self.assertEqual(overview(state)["legacy_clock_unverified_composites"],1)
+        self.assertFalse(book["queue"])
+
 if __name__ == "__main__":
     unittest.main()
