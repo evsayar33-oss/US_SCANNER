@@ -31,6 +31,30 @@ class MotorSynthesisTests(unittest.TestCase):
         self.assertEqual(p["attribution"], "NOT_ESTABLISHED")
         self.assertGreater(overview(state)["catalog_hypotheses"], 7000)
 
+    def test_deferred_matches_expire_without_backdated_entry(self):
+        now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
+        seen = now.isoformat()
+        values = {name: 1.0 for name in (
+            "nonfloat_proxy", "insider_fraction", "institution_fraction",
+            "largest_reported_owner", "float_contraction", "float_expansion",
+            "insider_buy_fraction", "insider_sell_fraction",
+            "shares_contraction", "shares_expansion")}
+        state = {"ownership_research": {"snapshots": {
+            "AAA.IS": {"YAHOO": {"observed_at": seen, "values": values}}
+        }}, "pending": {}}
+        event = {"id": "evt-queue", "symbol": "AAA.IS", "family": "financial",
+                 "tier": "authorized_disclosure", "published_at": seen,
+                 "first_seen": seen}
+        first = register_cycle(state, [event], now, "2026-12-11", ["AAA.IS"], {})
+        self.assertEqual(len(first), 8)
+        self.assertTrue(state["motor_synthesis"]["queue"])
+        later = now + timedelta(days=16)
+        register_cycle(state, [], later, "2026-12-27", ["AAA.IS"], {})
+        self.assertGreater(state["motor_synthesis"]["queue_expired"], 0)
+        self.assertFalse(state["motor_synthesis"]["queue"])
+        self.assertEqual(len(state["pending"]), 8)
+        self.assertTrue(all(p["first_seen"] == now.isoformat() for p in state["pending"].values()))
+
     def test_future_or_stale_ownership_is_not_joined(self):
         now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
         event = {"id": "evt-2", "symbol": "AAA.IS", "family": "financial",
