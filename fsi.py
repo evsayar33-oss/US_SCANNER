@@ -11,6 +11,7 @@ from sec_source import SEC,collect as collect_sec
 from fsi_engine import *
 from fsi_validation import POLICY
 import fsi_focus as focus
+import fsi_ownership as ownership
 import fsi_breadth as breadth
 from fsi_exit import observe as observe_exit, overview as exit_overview
 from fsi_discovery import evaluate as discover, attach_event as discovery_event, overview as discovery_overview
@@ -49,7 +50,7 @@ def recent_prices(symbols):
 
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc),
-              breadth_loader=None, breadth_universe=None, fund_plan=None):
+              breadth_loader=None, breadth_universe=None, fund_plan=None, ownership_external=(), ownership_extra=None):
     today=now.astimezone(TR).date().isoformat()
     retire_legacy_pending(state)
     anchor=state["anchor"]; cutoff=(date.fromisoformat(anchor)-timedelta(days=1)).isoformat()
@@ -58,10 +59,11 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     selected=rotate(names,state["cursor"],BATCH)
     focus_names=names if breadth_universe is None else breadth_universe
     fund_plan=focus.plan(state,focus_names,sessions[-1] if sessions else None,FUND_BATCH) if fund_plan is None else fund_plan
-    fund=fund_plan["symbols"]
+    own_extra=ownership.extra_targets(state,focus_names,set(fund_plan["symbols"]),now) if ownership_extra is None else ownership_extra
+    fund=list(dict.fromkeys(fund_plan["symbols"]+own_extra))
     event_symbols=[e["symbol"] for e in disclosures if e["symbol"] in names]
     # Fair base rotation plus a bounded queue for due observations and their controls.
-    pending=list(state["pending"].values())
+    pending=[p for p in state["pending"].values() if not p.get("ownership_scope")]
     pending.sort(key=lambda p:p["signal_day"])
     due=[]
     for p in pending:
@@ -69,6 +71,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             if s not in due and s not in selected and s not in fund:due.append(s)
     extra=list(dict.fromkeys(event_symbols+due))[:24]
     asked=list(dict.fromkeys(selected+fund+extra))
+    asked+=ownership.due_targets(state,asked)
     errors=Counter()
     try: series=price_loader(asked+[INDEX,"SPY","QQQ","^VIX","DX-Y.NYB","GC=F","CL=F"])
     except Exception as exc:
@@ -259,6 +262,8 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         wide_liquid={s:f for s in wide_verified
                      if (f:=features(wide_series[s],market,sessions,len(sessions)-1))}
         focus.observe(coverage,f_latest|wide_liquid,threshold,d)
+    ownership_registrations=ownership.register_cycle(state,cycle_snapshots,ownership_external,events,f_latest,selected,observed,obs_day,own_extra)
+    discovery_receipts.extend({"status":"OWNERSHIP_RESEARCH_REGISTERED",**r} for r in ownership_registrations)
     shocks=[]
     # Retrospective detection catches shocks between rotations, not just the latest day.
     for i in range(max(61,len(sessions)-20),len(sessions)):
@@ -325,6 +330,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                                     coverage.get(s,{}).get("last_price")==d)) for s in names),
                               "session_unique_verified":sum(bool(d and coverage.get(s,{}).get("last_price")==d) for s in names)},
             "fundamental_focus":focus.report(state,focus_names,d,fund_plan),
+            "ownership_research":{**ownership.overview(state),"extra_targets":own_extra},
             "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
@@ -333,7 +339,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             "price_ever":sum("last_price" in x for x in coverage.values()),"status":"PARTIAL_OR_STALE" if not market_ready or len(available)<.75*len(asked) else "PRICE_COHORT_READY",
             "sec_observed_events":len(disclosures),"shocks":shocks,
             "research_scope":"FUNDAMENTAL_ONLY","research_only":True,"trade_authorized":False,"causality_proven":False}
-    return report,{"schema":VERSION,"asof":iso(observed),"registrations":registrations,"settled":settled,"shocks":shocks,"archival_events":hist_events,"discovery":discovery_receipts}
+    return report,{"schema":VERSION,"asof":iso(observed),"registrations":registrations,"ownership_registrations":ownership_registrations,"settled":settled,"shocks":shocks,"archival_events":hist_events,"discovery":discovery_receipts}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--dir",default="out/fsi");a=p.parse_args()
@@ -354,8 +360,11 @@ def main():
     sessions=sessions_for(now,state["anchor"])
     session=sessions[-1] if sessions else None
     fund_plan=focus.plan(state,current,session,FUND_BATCH)
-    events,sec_ok,status,errors,index_status=collect_sec(sec,state,members,fund_plan["symbols"],now,
+    own_extra=ownership.extra_targets(state,current,set(fund_plan["symbols"]),now)
+    events,sec_ok,status,errors,index_status=collect_sec(sec,state,members,fund_plan["symbols"]+own_extra,now,
         priority_pool=focus.pool(state,current,session)|set(fund_plan["pending"]))
+    from fsi_ownership_source import collect as collect_ownership_sec
+    ownership_external,ownership_status=collect_ownership_sec(sec,state,events,datetime.now(timezone.utc)) if not sec.blocked else ([],{"status":"CORE_DENIED_OR_INDEX_COOLDOWN"})
     # Freeze per-symbol issuer identity once. Class-name stripping is a proxy
     # when CIK is unavailable, and is retained for comparability.
     import re
@@ -367,8 +376,8 @@ def main():
     ISSUER_GROUPS.clear();ISSUER_GROUPS.update(groups)
     now=datetime.now(timezone.utc)
     report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events,
-                             breadth_loader=recent_prices,breadth_universe=current,fund_plan=fund_plan)
-    report.update({"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
+                             breadth_loader=recent_prices,breadth_universe=current,fund_plan=fund_plan,ownership_external=ownership_external,ownership_extra=own_extra)
+    report.update({"ownership_source":{k:v for k,v in ownership_status.items() if k not in ("seen","records_cache")},"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),
                    "current_membership_only_not_point_in_time":True,"issuer_identity_policy":"FROZEN_CIK_OR_NAME_PROXY"})
