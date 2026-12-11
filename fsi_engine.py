@@ -156,6 +156,8 @@ def register(state,e,now,signal_day,f=None,low=None):
         "published_at":published.isoformat(),"first_seen":seen.isoformat(),"tier":e["tier"],"family":e["family"],
         "fundamental_scope":True,"rules":event_rules(e,f,low),"horizons":list(HORIZONS),"pre_event_shock":bool(f and shock(f)),
         "materiality":e.get("materiality"),"low_liquidity":low is True,"attribution":"NOT_ESTABLISHED"}
+    from fsi_exit import register as register_exit
+    register_exit(pending[eid])
     return True
 
 def settle(state,series,market,sessions,today):
@@ -241,8 +243,13 @@ def settle(state,series,market,sessions,today):
                         breadth=state.setdefault("forward_breadth",{}).setdefault(rid,{})
                         breadth[sym]=breadth.get(sym,0)+1
                         add(state.setdefault("control_stats",{}),rid,split,sym,end,{"gross":result["gross"]-mean(control),"index":0} if control else None,direction)
+            exit_research=None
+            if h==20 and p.get("exit_research"):
+                from fsi_exit import settle as settle_exit
+                exit_research=settle_exit(state,p,rows,market,sessions[ix:ix+h],split)
+                if exit_research is not None:exit_research["entry_hypothesis_ids"]=[r["id"] for r in p.get("fundamental_rules",[])]
             receipts.append({"id":eid,"symbol":sym,"family":p["family"],"tier":p["tier"],"horizon":h,"entry":sessions[ix],"exit":end,
-                "discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[]) if r["horizon"]==h and r["id"].startswith("discovery:")],"outcome":result,"observed_price_shocks":observed_shocks,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
+                "discovery_rule_ids":[r["id"] for r in p.get("fundamental_rules",[]) if r["horizon"]==h and r["id"].startswith("discovery:")],"outcome":result,"exit_research":exit_research,"observed_price_shocks":observed_shocks,"matched_control_count":len(control),"matched_control_difference_bps":round(result["gross"]-mean(control),2) if result and control else None,"status":"MEASURED" if result else "UNVERIFIED","attribution":"NOT_ESTABLISHED"})
             p["horizons"].remove(h)
         if not p["horizons"]:del state["pending"][eid]
     return receipts
