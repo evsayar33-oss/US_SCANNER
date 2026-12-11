@@ -15,7 +15,7 @@ POLICIES=tuple(
 )
 
 def register(p):
-    if p.get("fundamental_scope") and p.get("low_liquidity"):
+    if p.get("fundamental_scope") and (p.get("low_liquidity") or p.get("ownership_scope")):
         p["exit_research"]={"version":VERSION,"policies":[dict(r) for r in POLICIES],"adverse_events":[]}
 
 def observe(p,e,observed,day):
