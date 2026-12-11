@@ -17,8 +17,8 @@ from fsi_sources import daily, snapshot, snapshot_events, news_events, gdelt_new
 TR=ZoneInfo("America/New_York")
 BATCH=80
 FUND_BATCH=12
-MAX_STATE=30
-from scripts.fsi_checkpoint import require_capacity_000_000
+MAX_STATE=30_000_000
+from scripts.fsi_checkpoint import require_capacity
 
 def iso(t):return t.isoformat()
 

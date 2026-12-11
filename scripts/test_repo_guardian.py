@@ -164,6 +164,11 @@ class GuardianTests(unittest.TestCase):
             if path == 'repos/a/b': return {'default_branch':'main','size':1,'private':False}
             if '/commits/' in path:return {'sha':'head','commit':{'committer':{'date':now.isoformat()}}}
             if '/cache/usage' in path:return {'active_caches_size_in_bytes':0}
+            if path.endswith('/git/ref/heads/fsi-state'): return {'object':{'sha':'fsi-head'}}
+            if '/git/trees/fsi-head?' in path: return {'tree':[
+                {'type':'blob','path':'state.json','size':100},
+                {'type':'blob','path':'latest.json','size':20},
+                {'type':'blob','path':'receipts/2026-12/1-1.json','size':10}]}
             raise AssertionError(path)
         def pages(path, key=None):
             if key=='artifacts':return artifacts
@@ -212,6 +217,11 @@ class GuardianTests(unittest.TestCase):
             if path == "repos/a/b": return {"default_branch": "main", "size": 1, "private": False}
             if "/commits/" in path: return {"sha": "head", "commit": {"committer": {"date": now.isoformat()}}}
             if "/cache/usage" in path: return {"active_caches_size_in_bytes": 0}
+            if path.endswith('/git/ref/heads/fsi-state'): return {'object':{'sha':'fsi-head'}}
+            if '/git/trees/fsi-head?' in path: return {'tree':[
+                {'type':'blob','path':'state.json','size':100},
+                {'type':'blob','path':'latest.json','size':20},
+                {'type':'blob','path':'receipts/2026-12/1-1.json','size':10}]}
             raise AssertionError(path)
         def pages(path, key=None):
             return artifacts if key == "artifacts" else []
