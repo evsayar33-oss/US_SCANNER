@@ -103,7 +103,7 @@ def parse_filings(symbol,cik,recent,facts,now):
             size=magnitude(facts,acc,filing) if fam=="financial" else None
             out.append({"id":key("SEC",cik,acc,fam),"symbol":symbol,"family":fam,"tier":"authorized_disclosure",
                         "published_at":pub.isoformat(),"first_seen":seen.isoformat(),"archival_observed_at":pub.isoformat(),
-                        "materiality":size,"source":"SEC_EDGAR","accession":acc,"cik":cik})
+                        "materiality":size,"source":"SEC_EDGAR","accession":acc,"cik":cik,"form":form,"primary_document":val("primaryDocument")})
     return out
 
 def parse_index(text):
