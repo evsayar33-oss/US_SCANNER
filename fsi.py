@@ -10,6 +10,7 @@ from universe import refresh
 from sec_source import SEC,collect as collect_sec
 from fsi_engine import *
 from fsi_validation import POLICY
+import fsi_focus as focus
 import fsi_breadth as breadth
 from fsi_exit import observe as observe_exit, overview as exit_overview
 from fsi_discovery import evaluate as discover, attach_event as discovery_event, overview as discovery_overview
@@ -48,14 +49,16 @@ def recent_prices(symbols):
 
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc),
-              breadth_loader=None, breadth_universe=None):
+              breadth_loader=None, breadth_universe=None, fund_plan=None):
     today=now.astimezone(TR).date().isoformat()
     retire_legacy_pending(state)
     anchor=state["anchor"]; cutoff=(date.fromisoformat(anchor)-timedelta(days=1)).isoformat()
     start=(date.fromisoformat(anchor)-timedelta(days=730)).isoformat()
     split=(date.fromisoformat(anchor)-timedelta(days=180)).isoformat()
     selected=rotate(names,state["cursor"],BATCH)
-    fund=rotate(names,state["fund_cursor"],FUND_BATCH)
+    focus_names=names if breadth_universe is None else breadth_universe
+    fund_plan=focus.plan(state,focus_names,sessions[-1] if sessions else None,FUND_BATCH) if fund_plan is None else fund_plan
+    fund=fund_plan["symbols"]
     event_symbols=[e["symbol"] for e in disclosures if e["symbol"] in names]
     # Fair base rotation plus a bounded queue for due observations and their controls.
     pending=list(state["pending"].values())
@@ -208,7 +211,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                         fallback_budget=0
                 except Exception as exc:errors["news_fallback_"+type(exc).__name__]+=1
         except Exception as exc:errors["fundamental_"+type(exc).__name__]+=1
-    state["fund_cursor"]+=len(fund)
+    focus.record(state,fund_plan)
     state["source_status"]={"date":today,"errors":dict(errors),"counts":dict(source)}
     observed=clock_now()
     obs_day=observed.astimezone(TR).date().isoformat()
@@ -255,12 +258,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     if threshold is not None:
         wide_liquid={s:f for s in wide_verified
                      if (f:=features(wide_series[s],market,sessions,len(sessions)-1))}
-        for s in (*f_latest.keys(), *wide_liquid.keys()):
-            item=coverage[s]
-            if s in low or (s in wide_liquid and wide_liquid[s]["turnover"]<=threshold):
-                item["low_liquidity_session"]=d
-            else:
-                item.pop("low_liquidity_session",None)
+        focus.observe(coverage,f_latest|wide_liquid,threshold,d)
     shocks=[]
     # Retrospective detection catches shocks between rotations, not just the latest day.
     for i in range(max(61,len(sessions)-20),len(sessions)):
@@ -326,6 +324,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
                               "session_unique_requested":sum(bool(d and (coverage.get(s,{}).get("price_attempt_session")==d or
                                     coverage.get(s,{}).get("last_price")==d)) for s in names),
                               "session_unique_verified":sum(bool(d and coverage.get(s,{}).get("last_price")==d) for s in names)},
+            "fundamental_focus":focus.report(state,focus_names,d,fund_plan),
             "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
@@ -351,7 +350,12 @@ def main():
     else:
         ring.extend(sorted(set(members)-set(ring),key=lambda s:key("rotation",s)))
     sec=SEC()
-    events,sec_ok,status,errors,index_status=collect_sec(sec,state,members,rotate(ring,state["fund_cursor"],FUND_BATCH),now)
+    current=[s for s in ring if s in members]
+    sessions=sessions_for(now,state["anchor"])
+    session=sessions[-1] if sessions else None
+    fund_plan=focus.plan(state,current,session,FUND_BATCH)
+    events,sec_ok,status,errors,index_status=collect_sec(sec,state,members,fund_plan["symbols"],now,
+        priority_pool=focus.pool(state,current,session)|set(fund_plan["pending"]))
     # Freeze per-symbol issuer identity once. Class-name stripping is a proxy
     # when CIK is unavailable, and is retained for comparability.
     import re
@@ -363,7 +367,7 @@ def main():
     ISSUER_GROUPS.clear();ISSUER_GROUPS.update(groups)
     now=datetime.now(timezone.utc)
     report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events,
-                             breadth_loader=recent_prices,breadth_universe=[s for s in ring if s in members])
+                             breadth_loader=recent_prices,breadth_universe=current,fund_plan=fund_plan)
     report.update({"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),

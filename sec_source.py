@@ -118,7 +118,7 @@ def parse_index(text):
 def error_code(exc):
     return "HTTP_"+str(exc.code) if isinstance(exc,HTTPError) else type(exc).__name__
 
-def collect(sec,state,members,targets,now):
+def collect(sec,state,members,targets,now,priority_pool=None):
     """Company submissions are the core source; the daily index only adds priority.
     A denial stops all SEC requests in that cycle. Optional index failures are
     isolated, with a persisted cooldown for that optional resource.
@@ -140,7 +140,15 @@ def collect(sec,state,members,targets,now):
     for sym,ds in list(queue.items()):
         if (day-date.fromisoformat(ds)).days>30:del queue[sym]
     # Previously discovered priorities cannot starve the independent base rotation.
-    priority=[s for s in sorted(queue,key=lambda s:(queue[s],s)) if s not in targets][:12]
+    ordered=[s for s in sorted(queue,key=lambda s:(queue[s],s)) if s not in targets]
+    if priority_pool is None:
+        priority=ordered[:12]
+    else:
+        # Keep shallow filing discovery outside the target pool, not company facts.
+        focused=[s for s in ordered if s in priority_pool][:9]
+        broad=[s for s in ordered if s not in priority_pool][:12-len(focused)]
+        priority=focused+broad
+        priority.extend(s for s in ordered if s not in priority and len(priority)<12)
     for sym in list(dict.fromkeys(list(targets)+priority)):
         if sec.blocked:break
         if sym not in mapping:continue
