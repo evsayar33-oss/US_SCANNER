@@ -28,7 +28,7 @@ class MotorSynthesisTests(unittest.TestCase):
         self.assertTrue(p["synthesis_scope"])
         self.assertEqual(len(p["fundamental_rules"]), 6)
         self.assertFalse(p["low_liquidity"])
-        self.assertFalse(p["attribution"] != "NOT_ESTABLISHED")
+        self.assertEqual(p["attribution"], "NOT_ESTABLISHED")
         self.assertGreater(overview(state)["catalog_hypotheses"], 7000)
 
     def test_future_or_stale_ownership_is_not_joined(self):
