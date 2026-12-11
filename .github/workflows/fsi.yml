@@ -30,7 +30,7 @@ jobs:
           if git ls-remote --exit-code origin refs/heads/fsi-state > "$RUNNER_TEMP/fsi-branch"; then
             git fetch --depth=1 origin refs/heads/fsi-state
             git worktree add --detach "$RUNNER_TEMP/fsi-store" FETCH_HEAD
-            cp "$RUNNER_TEMP/fsi-store/state.json" out/fsi/state.json
+            python scripts/fsi_checkpoint.py restore "$RUNNER_TEMP/fsi-store" out/fsi/state.json
           else
             code=$?
             test "$code" = 2
@@ -50,10 +50,11 @@ jobs:
         run: |
           set -euo pipefail
           store="$RUNNER_TEMP/fsi-store"
-          cp out/fsi/state.json out/fsi/latest.json "$store/"
+          cp out/fsi/latest.json "$store/"
+          receipt_path=""
           git -C "$store" config user.name 'github-actions[bot]'
           git -C "$store" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C "$store" add state.json latest.json
+          git -C "$store" add latest.json
           if python -c 'import json,sys;r=json.load(open("out/fsi/receipt.json"));sys.exit(not any(r[k] for k in ("registrations","settled","shocks","archival_events","discovery")))'; then
             month=$(date -u +%Y-%m)
             path="receipts/$month/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
@@ -61,7 +62,17 @@ jobs:
             test ! -e "$store/$path"
             cp out/fsi/receipt.json "$store/$path"
             git -C "$store" add "$path"
+            receipt_path="$path"
           fi
+          args=()
+          if test -n "$receipt_path"; then args+=(--receipt "$receipt_path"); fi
+          python scripts/fsi_checkpoint.py pack "$store" out/fsi/state.json "${args[@]}"
+          git -C "$store" add checkpoint.json
+          for path in state.json checkpoint; do
+            if test -e "$store/$path" || test -n "$(git -C "$store" ls-files "$path")"; then
+              git -C "$store" add -A -- "$path"
+            fi
+          done
           if ! git -C "$store" diff --cached --quiet; then
             git -C "$store" commit -m "FSI research ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
             git -C "$store" push origin HEAD:refs/heads/fsi-state
