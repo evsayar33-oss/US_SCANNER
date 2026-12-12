@@ -794,7 +794,7 @@ def audit(repo, apply=False, archive=True):
         if st.get("truncated"):
             raise ValueError("incomplete FSI tree")
         files = {x["path"]: x["size"] for x in st["tree"] if x.get("type") == "blob"}
-        metrics["fsi_state_bytes"] = files.get("state.json", 0) + sum(v for k,v in files.items() if re.fullmatch(r"checkpoint/part-[0-9]{6}\.bin",k))
+        metrics["fsi_state_bytes"] = files.get("state.json", 0) + sum(v for k,v in files.items() if re.fullmatch(r"checkpoint/(?:part-[0-9]{6}|chunk-[0-9a-f]{64})\.bin",k))
         metrics["fsi_receipt_bytes"] = sum(v for k,v in files.items() if k.startswith("receipts/"))
         metrics["fsi_receipt_count"] = sum(1 for k in files if k.startswith("receipts/"))
         metrics["fsi_latest_bytes"] = files.get("latest.json",0)

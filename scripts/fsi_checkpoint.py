@@ -14,6 +14,23 @@ SPLIT_AT = 8 * MIB
 MAX_BYTES = 128 * MIB
 SCHEMA = "fsi.checkpoint.v1"
 PART = re.compile(r"checkpoint/part-[0-9]{6}\.bin")
+CHUNK = re.compile(r"checkpoint/chunk-[0-9a-f]{64}\.bin")
+ANCHOR_AT = 8 * MIB
+ANCHOR_MIN = MIB // 4
+LAYOUT = "anchored-sha256-v1"
+# Stable canonical JSON ID boundaries; not a parser and never changes bytes.
+ANCHOR = re.compile(rb'"00[0-3][0-9a-f]{21}":')
+
+def anchored_chunks(data):
+    start = 0
+    while start < len(data):
+        stop = min(start + SHARD_BYTES, len(data))
+        if stop < len(data):
+            hit = ANCHOR.search(data, start + ANCHOR_MIN, stop)
+            if hit is not None:
+                stop = hit.start()
+        yield data[start:stop]
+        start = stop
 RECEIPT = re.compile(r"receipts/[0-9]{4}-[0-9]{2}/[0-9]+-[0-9]+\.json")
 
 
@@ -103,20 +120,34 @@ def restore(store, destination):
             raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid receipt path")
         checked(store / receipt["path"], receipt["file"])
     parts = manifest["parts"]
+    layout = manifest.get("layout")
+    if layout not in (None, LAYOUT) or (layout and not parts):
+        raise ValueError("FSI_CHECKPOINT_INTEGRITY: unknown layout")
     if not parts:
         source = store / "state.json"
         checked(source, state)
         atomic_bytes(destination, source.read_bytes())
     else:
-        if len(parts) != (size + SHARD_BYTES - 1) // SHARD_BYTES or (store / "state.json").exists():
+        if (store / "state.json").exists() or (
+            layout is None and len(parts) != (size + SHARD_BYTES - 1) // SHARD_BYTES
+        ) or (layout == LAYOUT and (len(parts) > (size + ANCHOR_MIN - 1) // ANCHOR_MIN
+                                  or sum(p["file"]["bytes"] for p in parts) != size)):
             raise ValueError("FSI_CHECKPOINT_INTEGRITY: inconsistent parts")
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
             tmp = Path(stream.name)
             try:
                 for i, item in enumerate(parts):
-                    path = f"checkpoint/part-{i:06d}.bin"
-                    if item["path"] != path or item["file"]["bytes"] != min(SHARD_BYTES, size-i*SHARD_BYTES):
-                        raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid part")
+                    if layout == LAYOUT:
+                        path = item["path"]
+                        n = item["file"]["bytes"]
+                        if (not CHUNK.fullmatch(path) or path != f'checkpoint/chunk-{item["file"]["sha256"]}.bin'
+                                or type(n) is not int or not 0 < n <= SHARD_BYTES
+                                or (i < len(parts)-1 and n < ANCHOR_MIN)):
+                            raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid anchored chunk")
+                    else:
+                        path = f"checkpoint/part-{i:06d}.bin"
+                        if item["path"] != path or item["file"]["bytes"] != min(SHARD_BYTES, size-i*SHARD_BYTES):
+                            raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid part")
                     source = store / path
                     checked(source, item["file"])
                     with source.open("rb") as src:
@@ -137,8 +168,26 @@ def pack(source, store, receipt_path=None):
     require_capacity(source.stat().st_size, store)
     state = descriptor(source)
     parts = []
+    layout = None
+    changed_bytes = 0
+    reused_bytes = 0
     if state["bytes"] <= SPLIT_AT:
         atomic_bytes(store / "state.json", source.read_bytes())
+        changed_bytes = state["bytes"]
+    elif state["bytes"] >= ANCHOR_AT:
+        layout = LAYOUT
+        for chunk in anchored_chunks(source.read_bytes()):
+            sha = hashlib.sha256(chunk).hexdigest()
+            name = f"checkpoint/chunk-{sha}.bin"
+            target = store / name
+            info = {"bytes": len(chunk), "sha256": sha}
+            if target.is_file() and not target.is_symlink() and descriptor(target) == info:
+                reused_bytes += len(chunk)
+            else:
+                atomic_bytes(target, chunk)
+                changed_bytes += len(chunk)
+            parts.append({"path": name, "file": info})
+        (store / "state.json").unlink(missing_ok=True)
     else:
         with source.open("rb") as stream:
             i = 0
@@ -148,13 +197,16 @@ def pack(source, store, receipt_path=None):
                 sha = hashlib.sha256(chunk).hexdigest()
                 if not target.is_file() or descriptor(target) != {"bytes":len(chunk),"sha256":sha}:
                     atomic_bytes(target, chunk)
+                    changed_bytes += len(chunk)
+                else:
+                    reused_bytes += len(chunk)
                 parts.append({"path": name, "file": descriptor(target)})
                 i += 1
         (store / "state.json").unlink(missing_ok=True)
     wanted = {p["path"] for p in parts}
-    for path in (store / "checkpoint").glob("part-*.bin"):
+    for path in (store / "checkpoint").glob("*.bin"):
         relative = path.relative_to(store).as_posix()
-        if PART.fullmatch(relative) and relative not in wanted:
+        if (PART.fullmatch(relative) or CHUNK.fullmatch(relative)) and relative not in wanted:
             path.unlink()  # obsolete active transport only; all prior commits remain
     receipt = None
     if receipt_path:
@@ -163,6 +215,8 @@ def pack(source, store, receipt_path=None):
         receipt = {"path": receipt_path, "file": descriptor(store / receipt_path)}
     manifest = {"schema":SCHEMA, "state":state, "latest":descriptor(store / "latest.json"),
                 "receipt":receipt, "parts":parts}
+    if layout:
+        manifest["layout"] = layout
     atomic_bytes(store / "checkpoint.json", (json.dumps(manifest, sort_keys=True, separators=(",",":"))+"\n").encode())
     with tempfile.TemporaryDirectory(dir=store.parent) as tmp:
         target = Path(tmp) / "state.json"
@@ -170,7 +224,8 @@ def pack(source, store, receipt_path=None):
             raise ValueError("FSI_CHECKPOINT_INTEGRITY: roundtrip unverified")
         checked(target, state)
     print(json.dumps({"checkpoint":"SHA256_VERIFIED","logical_bytes":state["bytes"],"parts":len(parts),
-                      "sha256":state["sha256"]},sort_keys=True))
+                      "sha256":state["sha256"],"layout":layout or "legacy-fixed",
+                      "new_chunk_bytes":changed_bytes,"reused_chunk_bytes":reused_bytes},sort_keys=True))
 
 
 def main():

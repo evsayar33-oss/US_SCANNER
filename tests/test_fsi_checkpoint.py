@@ -43,6 +43,34 @@ class Checkpoints(unittest.TestCase):
             self.assertFalse(p.exists())
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
 
+
+    def test_anchored_roundtrip_and_reuse(self):
+        import json
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"ANCHOR_MIN",16),patch.object(c,"SHARD_BYTES",128):
+            # Realistic canonical ID keys with explicit stable anchors.
+            data={f"00{i%4:x}{i:021x}":"x"*36 for i in range(12)}
+            raw=(json.dumps(data,sort_keys=True,separators=(",",":"))+"\n").encode()
+            self.source.write_bytes(raw)
+            c.pack(self.source,self.store)
+            first=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(first["layout"],c.LAYOUT)
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),raw)
+            data[next(iter(data))]="x"*40
+            revised=(json.dumps(data,sort_keys=True,separators=(",",":"))+"\n").encode()
+            self.source.write_bytes(revised)
+            c.pack(self.source,self.store)
+            second=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertTrue({p["path"] for p in first["parts"]}&{p["path"] for p in second["parts"]})
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),revised)
+            (self.store/second["parts"][0]["path"]).write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):c.restore(self.store,self.output)
+            self.source.write_bytes(b"{}\n")
+            c.pack(self.source,self.store)
+            self.assertFalse(list((self.store/"checkpoint").glob("chunk-*.bin")))
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+
     def test_corruption_and_receipt(self):
         rel="receipts/2026-12/123-1.json"
         receipt=self.store/rel
