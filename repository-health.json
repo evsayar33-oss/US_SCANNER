@@ -1,18 +1,19 @@
 {
   "repository": "evsayar33-oss/US_SCANNER",
-  "observed_at": "2026-12-11T21:10:28.678641+00:00",
+  "observed_at": "2026-12-12T12:12:26.216455+00:00",
   "metrics": {
-    "repository_bytes": 2456576,
+    "repository_bytes": 2684928,
     "cache_bytes": 0,
     "artifact_bytes": 0,
     "artifact_count": 0,
     "release_count": 0,
     "release_asset_bytes": 0,
-    "fsi_state_bytes": 4017729,
-    "fsi_receipt_bytes": 1002622,
-    "fsi_receipt_count": 14,
-    "fsi_latest_bytes": 81970,
-    "fsi_max_receipt_bytes": 228357
+    "fsi_state_bytes": 4347057,
+    "fsi_transport_bytes": 4347057,
+    "fsi_receipt_bytes": 1413920,
+    "fsi_receipt_count": 16,
+    "fsi_latest_bytes": 51843,
+    "fsi_max_receipt_bytes": 242525
   },
   "alerts": [],
   "errors": [],
@@ -56,7 +57,7 @@
     "eligible_count": 0
   },
   "fsi_checkpoint": {
-    "commit": "4b5fe828aad33d2dc3c637b58c003b8754fd2e0a",
+    "commit": "85136eb15abe6a541b6f9094633cf8ed9d95885b",
     "format": "manifest"
   },
   "operational_warning_budgets": {
@@ -85,62 +86,75 @@
           "fsi_latest_bytes": 81970,
           "fsi_max_receipt_bytes": 228357
         }
+      },
+      {
+        "observed_at": "2026-12-12T12:12:26.216455+00:00",
+        "metrics": {
+          "repository_bytes": 2684928,
+          "cache_bytes": 0,
+          "artifact_bytes": 0,
+          "release_asset_bytes": 0,
+          "fsi_state_bytes": 4347057,
+          "fsi_receipt_bytes": 1413920,
+          "fsi_latest_bytes": 51843,
+          "fsi_max_receipt_bytes": 242525
+        }
       }
     ],
     "forecasts": {
       "artifact_bytes": {
-        "samples": 1,
-        "intervals": 0,
+        "samples": 2,
+        "intervals": 1,
         "current_bytes": 0,
         "warning_budget_bytes": 419430400,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "cache_bytes": {
-        "samples": 1,
-        "intervals": 0,
+        "samples": 2,
+        "intervals": 1,
         "current_bytes": 0,
         "warning_budget_bytes": 8589934592,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "fsi_latest_bytes": {
-        "samples": 1,
-        "intervals": 0,
-        "current_bytes": 81970,
+        "samples": 2,
+        "intervals": 1,
+        "current_bytes": 51843,
         "warning_budget_bytes": 24000000,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "fsi_max_receipt_bytes": {
-        "samples": 1,
-        "intervals": 0,
-        "current_bytes": 228357,
+        "samples": 2,
+        "intervals": 1,
+        "current_bytes": 242525,
         "warning_budget_bytes": 24000000,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "fsi_receipt_bytes": {
-        "samples": 1,
-        "intervals": 0,
-        "current_bytes": 1002622,
+        "samples": 2,
+        "intervals": 1,
+        "current_bytes": 1413920,
         "warning_budget_bytes": 419430400,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "fsi_state_bytes": {
-        "samples": 1,
-        "intervals": 0,
-        "current_bytes": 4017729,
+        "samples": 2,
+        "intervals": 1,
+        "current_bytes": 4347057,
         "warning_budget_bytes": 100663296,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "release_asset_bytes": {
-        "samples": 1,
-        "intervals": 0,
+        "samples": 2,
+        "intervals": 1,
         "current_bytes": 0,
         "warning_budget_bytes": null,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "repository_bytes": {
-        "samples": 1,
-        "intervals": 0,
-        "current_bytes": 2456576,
+        "samples": 2,
+        "intervals": 1,
+        "current_bytes": 2684928,
         "warning_budget_bytes": 734003200,
         "basis": "INSUFFICIENT_HISTORY"
       }
@@ -161,6 +175,10 @@
       "0878ab90ac094e20489b7a50e586549236ce53fe": {
         "rows": [],
         "sha256": "ee1c8b29016aafabfe847e2471313a73a9eacab753e88ba594ec020ef97668db"
+      },
+      "d875e1ce0b09e19d58d8ce2d67c63fc89800336e": {
+        "rows": [],
+        "sha256": "a2b451748457a0292e7593511476dcb5b5ec22f2862ead20b86d05dd1fe26586"
       },
       "b5d7f2d907113a6455a51621dbc055155e48bf6d": {
         "rows": [],
@@ -198,6 +216,10 @@
         "rows": [],
         "sha256": "371350042769b487d04d3e88a7132996d45fd7ded63a772cf3b64c67a297006e"
       },
+      "0aae1bc9722d18d3cb11eb770b35beb84758c15b": {
+        "rows": [],
+        "sha256": "8ae074b8041b811bf142e03391b56e22c3517dc750fc6347da13e917e9fcea4f"
+      },
       "148a6f850f16a10491ad7291de1715e88cf37cc1": {
         "rows": [],
         "sha256": "ac89374ee9d534e125f0cda2f7d3e5187449496af928fd2b04ed4630efa46269"
@@ -210,33 +232,33 @@
         "rows": [],
         "sha256": "9c959ae29bfd4c09c0912595d2dc5afa83a3cd08844f631c343423880273d486"
       },
-      "4b5fe828aad33d2dc3c637b58c003b8754fd2e0a": {
+      "85136eb15abe6a541b6f9094633cf8ed9d95885b": {
         "rows": [],
-        "sha256": "fad7ccc5aa542d8fd88992f9a44f865d6fc8496c838d8d4a84c609c2a2441a30"
+        "sha256": "1d1d1c283ad63707f8a5b9dd2bf72b543e4edeb4671d003032aa494d07a9f68f"
       },
       "6d6e150514144087238cf3646c49065d11dd781c": {
         "rows": [],
         "sha256": "8a2bd54d7ac669517b1eba137243b7ee823e8b78ea4a1476f7fe07da9ac57b79"
       },
-      "d822122e38b447c9b75412851aba3612ff0e8c5b": {
+      "db960cb0313d7a809b788da56cd9210135c3a17d": {
         "rows": [],
-        "sha256": "289c52d144ebd820f8eaa908ca6f44426c08bc6f54645630a6aea86a8afd7f25"
+        "sha256": "3f4ff87d4d165d6dc68908bc1d412be7fc610fe67ab5adf37195c602123666b7"
       },
       "5ee4cd8bef900c4c9275e8f9fce9ef7e8a62fdd1": {
         "rows": [],
         "sha256": "510ac3fa8402d0b4b2e5d8fff76c39585427f1c849ae51363fab3e5a20343f56"
       },
-      "7bb978398fd2e99fe9a1de54e79e8c7ff7047f77": {
+      "1ef31f5f5e72305aeddfb8373f3923e7010054c0": {
         "rows": [],
-        "sha256": "25e6c5392cefa1cd2a0aae3eef0334bbbb391db52669ce4c0ee260c21707e54a"
+        "sha256": "56f4031f325b950fbd29056f4a59c50c74a59a07039be1a2e43880566d61dd55"
       }
     }
   },
   "branch_tree_scan": {
-    "fetched": 9,
-    "reused": 11,
+    "fetched": 5,
+    "reused": 17,
     "incomplete": 0,
-    "cached_heads": 20
+    "cached_heads": 22
   },
   "large_files": [],
   "default_branch_commit_age_days": 0,
