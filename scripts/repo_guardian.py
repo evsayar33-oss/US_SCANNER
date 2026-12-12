@@ -799,7 +799,7 @@ def audit(repo, apply=False, archive=True):
         if any(k.startswith("checkpoint/chunk-") for k in files):
             item=api(f"repos/{repo}/contents/checkpoint.json?ref={fs}")
             manifest=json.loads(base64.b64decode(item["content"]))
-            if manifest.get("schema")!="fsi.checkpoint.v1" or manifest.get("layout") not in ("anchored-sha256-v1","canonical-key-buckets-v1"):
+            if manifest.get("schema")!="fsi.checkpoint.v1" or manifest.get("layout") not in ("anchored-sha256-v1","canonical-key-buckets-v1","base-delta-zlib-v1"):
                 raise ValueError("unrecognized FSI chunk layout")
             sizes=[p["file"]["bytes"] for p in manifest["parts"]]
             if (not sizes or any(type(v) is not int or not 0<v<=4*MIB for v in sizes)
