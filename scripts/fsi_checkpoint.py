@@ -18,6 +18,9 @@ CHUNK = re.compile(r"checkpoint/chunk-[0-9a-f]{64}\.bin")
 ANCHOR_AT = 8 * MIB
 ANCHOR_MIN = MIB // 4
 LAYOUT = "anchored-sha256-v1"
+PARTITION_LAYOUT = "canonical-key-buckets-v1"
+SECTION_MIN = MIB // 8
+MAX_PARTS = 512
 # Stable canonical JSON ID boundaries; not a parser and never changes bytes.
 ANCHOR = re.compile(rb'"00[0-3][0-9a-f]{21}":')
 
@@ -95,6 +98,83 @@ def atomic_bytes(path, data):
             tmp.unlink(missing_ok=True)
 
 
+
+def canonical(obj):
+    return json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+
+def key_hash(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+def partition_chunks(raw):
+    """Stable independent sections and hash buckets; only exact canonical input.
+
+    Unknown formats and oversize buckets use the proven fixed-part fallback.
+    No logical record is dropped. Bounded by MAX_PARTS and runner headroom.
+    """
+    try:
+        state=json.loads(raw)
+        if not isinstance(state,dict) or canonical(state)+b"\n"!=raw:
+            return None
+        chunks=[]
+        def emit(section,kind,bucket,value):
+            data=canonical(value)
+            if len(data)>SHARD_BYTES or len(chunks)>=MAX_PARTS:
+                raise ValueError("partition exceeds capacity")
+            chunks.append(({"section":section,"kind":kind,"bucket":bucket},data))
+        def split(section,group,prefix):
+            if len(canonical(group))<=SHARD_BYTES and prefix:
+                emit(section,"map",prefix,group)
+                return
+            if len(prefix)>=4:
+                raise ValueError("partition bucket exceeds capacity")
+            children={}
+            for key,value in group.items():
+                digit=key_hash(key)[len(prefix)]
+                children.setdefault(digit,{})[key]=value
+            for digit,values in sorted(children.items()):
+                split(section,values,prefix+digit)
+        for section,value in sorted(state.items()):
+            if isinstance(value,dict) and value and len(canonical(value))>SECTION_MIN:
+                split(section,value,"")
+            else:
+                emit(section,"value","",value)
+        return chunks or None
+    except (ValueError,TypeError,OverflowError,UnicodeError):
+        return None
+
+def restore_partition(store,parts,state):
+    if not 0<len(parts)<=MAX_PARTS:
+        raise ValueError("FSI_CHECKPOINT_INTEGRITY: partition count")
+    if sum(p["file"]["bytes"] for p in parts)>state["bytes"]+MAX_PARTS*128:
+        raise ValueError("FSI_CHECKPOINT_INTEGRITY: partition expansion")
+    result={};kinds={};seen=set()
+    for part in parts:
+        section,kind,bucket=part["section"],part["kind"],part["bucket"]
+        path=part["path"];info=part["file"]
+        if (not isinstance(section,str) or not CHUNK.fullmatch(path)
+                or path!=f'checkpoint/chunk-{info["sha256"]}.bin'
+                or type(info["bytes"]) is not int or not 0<info["bytes"]<=SHARD_BYTES
+                or (section,bucket) in seen or kinds.get(section,kind)!=kind):
+            raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid partition")
+        seen.add((section,bucket));kinds[section]=kind
+        source=store/path;checked(source,info)
+        raw=source.read_bytes();value=json.loads(raw)
+        if canonical(value)!=raw:
+            raise ValueError("FSI_CHECKPOINT_INTEGRITY: noncanonical partition")
+        if kind=="value" and bucket=="" and section not in result:
+            result[section]=value
+        elif kind=="map" and re.fullmatch(r"[0-9a-f]{1,4}",bucket) and isinstance(value,dict) and value:
+            target=result.setdefault(section,{})
+            if any(k in target or not key_hash(k).startswith(bucket) for k in value):
+                raise ValueError("FSI_CHECKPOINT_INTEGRITY: duplicate or misplaced key")
+            target.update(value)
+        else:
+            raise ValueError("FSI_CHECKPOINT_INTEGRITY: invalid section")
+    raw=canonical(result)+b"\n"
+    if {"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}!=state:
+        raise ValueError("FSI_CHECKPOINT_INTEGRITY: reconstructed state mismatch")
+    return raw
+
 def restore(store, destination):
     store, destination = Path(store), Path(destination)
     index = store / "checkpoint.json"
@@ -121,9 +201,13 @@ def restore(store, destination):
         checked(store / receipt["path"], receipt["file"])
     parts = manifest["parts"]
     layout = manifest.get("layout")
-    if layout not in (None, LAYOUT) or (layout and not parts):
+    if layout not in (None, LAYOUT, PARTITION_LAYOUT) or (layout and not parts):
         raise ValueError("FSI_CHECKPOINT_INTEGRITY: unknown layout")
-    if not parts:
+    if layout==PARTITION_LAYOUT:
+        if (store/"state.json").exists():
+            raise ValueError("FSI_CHECKPOINT_INTEGRITY: inconsistent partition state")
+        atomic_bytes(destination,restore_partition(store,parts,state))
+    elif not parts:
         source = store / "state.json"
         checked(source, state)
         atomic_bytes(destination, source.read_bytes())
@@ -171,12 +255,13 @@ def pack(source, store, receipt_path=None):
     layout = None
     changed_bytes = 0
     reused_bytes = 0
+    partition=partition_chunks(source.read_bytes()) if state["bytes"]>SPLIT_AT and state["bytes"]>=ANCHOR_AT else None
     if state["bytes"] <= SPLIT_AT:
         atomic_bytes(store / "state.json", source.read_bytes())
         changed_bytes = state["bytes"]
-    elif state["bytes"] >= ANCHOR_AT:
-        layout = LAYOUT
-        for chunk in anchored_chunks(source.read_bytes()):
+    elif partition:
+        layout = PARTITION_LAYOUT
+        for location,chunk in partition:
             sha = hashlib.sha256(chunk).hexdigest()
             name = f"checkpoint/chunk-{sha}.bin"
             target = store / name
@@ -186,7 +271,7 @@ def pack(source, store, receipt_path=None):
             else:
                 atomic_bytes(target, chunk)
                 changed_bytes += len(chunk)
-            parts.append({"path": name, "file": info})
+            parts.append({**location,"path": name, "file": info})
         (store / "state.json").unlink(missing_ok=True)
     else:
         with source.open("rb") as stream:

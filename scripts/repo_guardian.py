@@ -799,14 +799,15 @@ def audit(repo, apply=False, archive=True):
         if any(k.startswith("checkpoint/chunk-") for k in files):
             item=api(f"repos/{repo}/contents/checkpoint.json?ref={fs}")
             manifest=json.loads(base64.b64decode(item["content"]))
-            if manifest.get("schema")!="fsi.checkpoint.v1" or manifest.get("layout")!="anchored-sha256-v1":
+            if manifest.get("schema")!="fsi.checkpoint.v1" or manifest.get("layout") not in ("anchored-sha256-v1","canonical-key-buckets-v1"):
                 raise ValueError("unrecognized FSI chunk layout")
             sizes=[p["file"]["bytes"] for p in manifest["parts"]]
             if (not sizes or any(type(v) is not int or not 0<v<=4*MIB for v in sizes)
-                    or sum(sizes)!=manifest["state"]["bytes"]
+                    or type(manifest["state"]["bytes"]) is not int or manifest["state"]["bytes"]<=0
+                    or (manifest["layout"]=="anchored-sha256-v1" and sum(sizes)!=manifest["state"]["bytes"])
                     or any(files.get(p["path"])!=p["file"]["bytes"] for p in manifest["parts"])):
                 raise ValueError("inconsistent FSI chunk inventory")
-            metrics["fsi_state_bytes"]=sum(sizes)
+            metrics["fsi_state_bytes"]=manifest["state"]["bytes"]
         metrics["fsi_receipt_bytes"] = sum(v for k,v in files.items() if k.startswith("receipts/"))
         metrics["fsi_receipt_count"] = sum(1 for k in files if k.startswith("receipts/"))
         metrics["fsi_latest_bytes"] = files.get("latest.json",0)

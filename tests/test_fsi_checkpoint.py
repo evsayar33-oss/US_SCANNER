@@ -44,32 +44,40 @@ class Checkpoints(unittest.TestCase):
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
 
 
-    def test_anchored_roundtrip_and_reuse(self):
+    def test_partition_roundtrip_reuse_and_shrink(self):
         import json
-        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"ANCHOR_MIN",16),patch.object(c,"SHARD_BYTES",128):
-            # Realistic canonical ID keys with explicit stable anchors.
-            data={f"00{i%4:x}{i:021x}":"x"*36 for i in range(12)}
-            raw=(json.dumps(data,sort_keys=True,separators=(",",":"))+"\n").encode()
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"SECTION_MIN",32),patch.object(c,"SHARD_BYTES",512):
+            data={"active":{f"r{i}":{"status":"pending","value":i} for i in range(40)},
+                  "positive":{"never-drop":[1,2]},"negative":{"history":[-1]}}
+            raw=c.canonical(data)+b"\n"
             self.source.write_bytes(raw)
             c.pack(self.source,self.store)
             first=json.loads((self.store/"checkpoint.json").read_text())
-            self.assertEqual(first["layout"],c.LAYOUT)
+            self.assertEqual(first["layout"],c.PARTITION_LAYOUT)
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
             self.assertEqual(self.output.read_bytes(),raw)
-            data[next(iter(data))]="x"*40
-            revised=(json.dumps(data,sort_keys=True,separators=(",",":"))+"\n").encode()
-            self.source.write_bytes(revised)
+            data["active"]["r0"]["value"]=10000
+            revised=c.canonical(data)+b"\n";self.source.write_bytes(revised)
             c.pack(self.source,self.store)
             second=json.loads((self.store/"checkpoint.json").read_text())
-            self.assertTrue({p["path"] for p in first["parts"]}&{p["path"] for p in second["parts"]})
+            before={p["path"] for p in first["parts"]};after={p["path"] for p in second["parts"]}
+            self.assertTrue(before&after)
+            self.assertLess(len(after-before),len(after))
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
             self.assertEqual(self.output.read_bytes(),revised)
             (self.store/second["parts"][0]["path"]).write_bytes(b"corrupt")
             with self.assertRaises(ValueError):c.restore(self.store,self.output)
-            self.source.write_bytes(b"{}\n")
-            c.pack(self.source,self.store)
+            self.source.write_bytes(b"{}\n");c.pack(self.source,self.store)
             self.assertFalse(list((self.store/"checkpoint").glob("chunk-*.bin")))
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+
+    def test_noncanonical_partition_falls_back_to_fixed(self):
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"SHARD_BYTES",8):
+            self.source.write_bytes(b'{"z": 2, "a":1}\n')
+            c.pack(self.source,self.store)
+            self.assertTrue((self.store/"checkpoint/part-000000.bin").exists())
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),self.source.read_bytes())
 
     def test_corruption_and_receipt(self):
         rel="receipts/2026-12/123-1.json"
