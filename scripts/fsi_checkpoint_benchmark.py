@@ -6,6 +6,8 @@ from pathlib import Path
 import tempfile
 import time
 import subprocess
+import zlib
+from fsi_checkpoint import canonical
 from fsi_checkpoint import restore, partition_chunks
 
 def pack_size(blobs,root):
@@ -17,12 +19,46 @@ def pack_size(blobs,root):
                                   input=b"\n".join(sorted(ids))+b"\n",timeout=60)
     return len(packed)
 
+def delta(old,new):
+    ops=[]
+    def walk(a,b,path):
+        if isinstance(a,dict) and isinstance(b,dict):
+            for k in sorted(a.keys()-b.keys()):ops.append(["d",path+[k]])
+            for k in sorted(b.keys()):
+                if k not in a:ops.append(["s",path+[k],b[k]])
+                else:walk(a[k],b[k],path+[k])
+        elif canonical(a)!=canonical(b):
+            ops.append(["s",path,b])
+    walk(old,new,[])
+    return ops
+
+def apply(old,ops):
+    for op,path,*payload in ops:
+        if not path:raise ValueError("unexpected root replacement")
+        node=old
+        for key in path[:-1]:node=node[key]
+        if op=="d":del node[path[-1]]
+        elif op=="s":node[path[-1]]=payload[0]
+        else:raise ValueError("unknown delta")
+    return old
+
 def run(previous,current):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp);a,b=root/"prior.json",root/"new.json"
         restore(previous,a);restore(current,b)
         old,new=a.read_bytes(),b.read_bytes()
         started=time.monotonic()
+        operations=delta(json.loads(old),json.loads(new))
+        raw_delta=canonical(operations)
+        if canonical(apply(json.loads(old),json.loads(raw_delta)))+b"\n"!=new:
+            raise ValueError("semantic delta roundtrip mismatch")
+        base_z=zlib.compress(old,6);delta_z=zlib.compress(raw_delta,6)
+        print(json.dumps({"mode":"READ_ONLY","semantic_delta_bytes":len(raw_delta),
+                          "compressed_base_bytes":len(base_z),"compressed_delta_bytes":len(delta_z),
+                          "two_snapshot_delta_git_pack_bytes":pack_size([base_z,delta_z],root/"delta"),
+                          "two_snapshot_raw_base_delta_git_pack_bytes":pack_size([old,raw_delta],root/"rawdelta"),
+                          "exact_sha256":hashlib.sha256(new).hexdigest(),
+                          "elapsed_seconds":round(time.monotonic()-started,4)},sort_keys=True))
         old_parts,new_parts=partition_chunks(old),partition_chunks(new)
         if not old_parts or not new_parts:
             print(json.dumps({"mode":"READ_ONLY","status":"PARTITION_FALLBACK","previous_bytes":len(old),"current_bytes":len(new)}))
