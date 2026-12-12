@@ -76,6 +76,22 @@ class Checkpoints(unittest.TestCase):
         b={"x":1.0,"y":{"a":[1,1.0],"new":4}}
         self.assertEqual(c.canonical(c.apply_delta(a,c.semantic_delta(a,b))),c.canonical(b))
 
+    def test_delta_budget_rebases_instead_of_dropping_data(self):
+        import json
+        with self.assertRaises(c.DeltaBudgetExceeded):
+            c.semantic_delta({"a":1},{"a":"x"*100},max_bytes=16)
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9):
+            old={"rows":{f"key{i}":"old"*100 for i in range(100)}}
+            new={"rows":{f"key{i}":"new"*100 for i in range(100)}}
+            self.source.write_bytes(c.canonical(old)+b"\n")
+            c.pack(self.source,self.store)
+            self.source.write_bytes(c.canonical(new)+b"\n")
+            c.pack(self.source,self.store)
+            m=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(m["base"],m["state"])
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.source.read_bytes(),self.output.read_bytes())
+
     def test_noncanonical_delta_falls_back_to_fixed(self):
         with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"SHARD_BYTES",8):
             self.source.write_bytes(b'{"z": 2, "a":1}\n')

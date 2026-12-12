@@ -181,16 +181,25 @@ def restore_partition(store,parts,state):
 def describe_bytes(raw):
     return {"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
 
-def semantic_delta(old,new):
-    ops=[]
+class DeltaBudgetExceeded(ValueError):
+    pass
+
+def semantic_delta(old,new,max_bytes=None):
+    ops=[];size=2
+    def add(op):
+        nonlocal size
+        if max_bytes is not None:
+            size+=len(canonical(op))+1
+            if size>max_bytes:raise DeltaBudgetExceeded("semantic patch budget")
+        ops.append(op)
     def walk(a,b,path):
         if isinstance(a,dict) and isinstance(b,dict):
-            for k in sorted(a.keys()-b.keys()):ops.append(["d",path+[k]])
+            for k in sorted(a.keys()-b.keys()):add(["d",path+[k]])
             for k in sorted(b):
-                if k not in a:ops.append(["s",path+[k],b[k]])
+                if k not in a:add(["s",path+[k],b[k]])
                 else:walk(a[k],b[k],path+[k])
         elif canonical(a)!=canonical(b):
-            ops.append(["s",path,b])
+            add(["s",path,b])
     walk(old,new,[])
     return ops
 
@@ -232,6 +241,9 @@ def delta_payload(store,manifest,kind):
     selected=[p for p in manifest["parts"] if p.get("kind")==kind]
     if not 0<len(selected)<=MAX_PARTS:
         raise ValueError("FSI_CHECKPOINT_INTEGRITY: compressed part count")
+    sizes=[p["file"]["bytes"] for p in selected]
+    if any(type(n) is not int or not 0<n<=SHARD_BYTES for n in sizes) or sum(sizes)>MAX_BYTES+MIB:
+        raise ValueError("FSI_CHECKPOINT_INTEGRITY: compressed transport bound")
     result=[]
     for i,p in enumerate(selected):
         path=p["path"];info=p["file"];n=info["bytes"]
@@ -276,13 +288,17 @@ def delta_candidate(store,raw):
         source=store/"state.json"
         if old:
             checked(source,old["state"])
+        require_capacity(source.stat().st_size,store)
         candidate=source.read_bytes()
         if len(candidate)<=MAX_BYTES:
             base=candidate
     parsed=json.loads(base)
     if not isinstance(parsed,dict) or canonical(parsed)+b"\n"!=base:
         base=raw;parsed=new;base_z=None
-    patch=canonical(semantic_delta(parsed,new))
+    try:
+        patch=canonical(semantic_delta(parsed,new,max_bytes=len(raw)//2))
+    except DeltaBudgetExceeded:
+        base=raw;base_z=None;patch=b"[]"
     if canonical(apply_delta(json.loads(base),json.loads(patch)))+b"\n"!=raw:
         return None
     if base_z is None:base_z=zlib.compress(base,6)
