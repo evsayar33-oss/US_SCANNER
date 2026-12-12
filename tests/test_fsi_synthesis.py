@@ -31,6 +31,26 @@ class MotorSynthesisTests(unittest.TestCase):
         self.assertEqual(p["attribution"], "NOT_ESTABLISHED")
         self.assertGreater(overview(state)["catalog_hypotheses"], 7000)
 
+    def test_cycle_memoization_keeps_exact_receipts_queue_and_counts(self):
+        import copy,json
+        from unittest.mock import patch
+        import fsi_synthesis as m
+        now=datetime(2026,12,11,18,tzinfo=timezone.utc)
+        seen=now.isoformat()
+        state={"ownership_research":{"snapshots":{"AAA":{"YAHOO":{
+            "observed_at":seen,"values":{"nonfloat_proxy":.8}}}}},"pending":{}}
+        events=[{"id":f"e{i}","symbol":"AAA","family":"financial","tier":"authorized_disclosure",
+                 "published_at":seen,"first_seen":seen} for i in range(12)]
+        baseline=copy.deepcopy(state)
+        with patch.object(m,"MATCH_CACHE_SIZE",0),patch.object(m,"_matches",wraps=m._matches) as uncached:
+            expected=m.register_cycle(baseline,events,now,"2026-12-11",[],{})
+        with patch.object(m,"_matches",wraps=m._matches) as cached:
+            actual=m.register_cycle(state,events,now,"2026-12-11",[],{})
+        self.assertEqual(json.dumps(state),json.dumps(baseline))
+        self.assertEqual(actual,expected)
+        self.assertGreater(len(actual),0)
+        self.assertEqual(uncached.call_count,12*cached.call_count)
+
     def test_deferred_matches_expire_without_backdated_entry(self):
         now = datetime(2026, 12, 11, 18, tzinfo=timezone.utc)
         seen = now.isoformat()

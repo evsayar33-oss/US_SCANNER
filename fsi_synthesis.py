@@ -1,5 +1,6 @@
 """Bounded prospective synthesis of the event and ownership research motors."""
 from datetime import timedelta
+from functools import lru_cache
 from fsi_engine import clock, finite, key
 from fsi_ownership import catalog as ownership_catalog
 
@@ -11,6 +12,7 @@ MAX_RULES_PER_CYCLE = 96
 MAX_REGISTRATIONS_PER_CYCLE = 8
 MAX_QUEUE = 12000
 MAX_PENDING = 240
+MATCH_CACHE_SIZE = 256
 
 
 def catalog():
@@ -101,6 +103,19 @@ def register_cycle(state, events, observed, day, selected, features):
               for i in range(min(MAX_RULES_PER_CYCLE, len(hypotheses)))]
     book["cursor"] = (start + len(active)) % len(hypotheses)
 
+    # Pure run-local memoization. Ownership snapshots are immutable during
+    # this cycle; each event still receives its original logical evaluation,
+    # identity, counters, queue order and prospective clock.
+    @lru_cache(maxsize=MATCH_CACHE_SIZE)
+    def matches(symbol,source):
+        values=owners[symbol][source].get("values",{})
+        return tuple(_matches(values,conditions) for _,_,conditions in active)
+
+    @lru_cache(maxsize=32)
+    def identities(source):
+        return tuple((key(VERSION,family,tier,conditions),key(VERSION,family,tier,source,conditions))
+                     for family,tier,conditions in active)
+
     # Evaluate only same-issuer observations that were both known within a
     # 14-day window. The composite entry clock is the later first-seen time.
     for event in cache.values():
@@ -114,12 +129,11 @@ def register_cycle(state, events, observed, day, selected, features):
             if owner_seen > now or abs(event_seen - owner_seen) > WINDOW:
                 continue
             values = snapshot.get("values", {})
-            for family, tier, conditions in active:
-                rid = key(VERSION, family, tier, source, conditions)
-                book["tested_rule_ids"].setdefault(key(VERSION, family, tier, conditions), True)
+            for (family,tier,conditions),(hid,rid),matched in zip(active,identities(source),matches(event["symbol"],source)):
+                book["tested_rule_ids"].setdefault(hid, True)
                 book["tested_source_rule_ids"].setdefault(rid, True)
                 book["evaluated"] += 1
-                if not _matches(values, conditions):
+                if not matched:
                     continue
                 book["matched"] += 1
                 signal = max(event_seen, owner_seen)
