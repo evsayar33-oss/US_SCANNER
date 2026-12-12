@@ -30,7 +30,22 @@ def stats(item,split="development",cost=70,control=False):
             ids=np.concatenate([blocks[i] for i in rng.integers(0,len(blocks),len(blocks))])
             vals.append(float(excess[ids].mean()-effective))
         ci=[round(float(v),2) for v in np.quantile(vals,[.05,.95])]
+    # Add an exact 1×/2× pair for this evaluation while retaining the
+    # established 35/70/150 sensitivity outputs and original candidate gates.
+    # A peer-control differential is not a traded strategy leg.
+    cost_review = {"status": "NOT_APPLICABLE_MATCHED_CONTROL"} if control else {
+        "status": "MODELED_ROUND_TRIP_SCENARIOS_NOT_FILLS",
+        "base_1x_cost_bps": cost,
+        "stress_2x_cost_bps": 2 * cost,
+        "net_1x_bps": round(float(raw.mean() - cost), 2),
+        "net_2x_bps": round(float(raw.mean() - 2 * cost), 2),
+        "excess_1x_bps": round(float(excess.mean() - cost), 2),
+        "excess_2x_bps": round(float(excess.mean() - 2 * cost), 2),
+        "positive_at_2x": bool(raw.mean() > 2 * cost and excess.mean() > 2 * cost),
+        "stress_is_research_veto": False,
+    }
     return {"marks":n,"days":len(raw),"issuers":len(issuers),"coverage":round(coverage,4),"max_issuer_share":round(share,4),
+            "research_cost_review":cost_review,
             "median_excess_bps":round(float(np.median(excess)),2),
             "net_bps_by_cost":{str(c):round(float(raw.mean()-c),2) for c in (35,70,150)},
             "excess_bps_by_cost":{str(c):round(float(excess.mean()-c),2) for c in (35,70,150)},
