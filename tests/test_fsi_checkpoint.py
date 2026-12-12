@@ -43,6 +43,63 @@ class Checkpoints(unittest.TestCase):
             self.assertFalse(p.exists())
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
 
+
+    def test_delta_roundtrip_reuse_and_shrink(self):
+        import json
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"SHARD_BYTES",512):
+            data={"active":{f"r{i}":{"status":"pending","value":i} for i in range(400)},
+                  "positive":{"never-drop":[1,2]},"negative":{"history":[-1]}}
+            raw=c.canonical(data)+b"\n";self.source.write_bytes(raw)
+            c.pack(self.source,self.store)
+            first=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(first["layout"],c.DELTA_LAYOUT)
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),raw)
+            data["active"]["r0"]["value"]=10000
+            revised=c.canonical(data)+b"\n";self.source.write_bytes(revised)
+            c.pack(self.source,self.store)
+            second=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(first["base"],second["base"])
+            self.assertEqual([p for p in first["parts"] if p["kind"]=="base"],
+                             [p for p in second["parts"] if p["kind"]=="base"])
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),revised)
+            p=next(p for p in second["parts"] if p["kind"]=="delta")
+            (self.store/p["path"]).write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):c.restore(self.store,self.output)
+            self.source.write_bytes(b"{}\n");c.pack(self.source,self.store)
+            self.assertFalse(list((self.store/"checkpoint").glob("chunk-*.bin")))
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+
+    def test_delta_preserves_exact_numeric_types_and_deletions(self):
+        a={"x":1,"y":{"a":[True,1],"gone":3}}
+        b={"x":1.0,"y":{"a":[1,1.0],"new":4}}
+        self.assertEqual(c.canonical(c.apply_delta(a,c.semantic_delta(a,b))),c.canonical(b))
+
+    def test_delta_budget_rebases_instead_of_dropping_data(self):
+        import json
+        with self.assertRaises(c.DeltaBudgetExceeded):
+            c.semantic_delta({"a":1},{"a":"x"*100},max_bytes=16)
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9):
+            old={"rows":{f"key{i}":"old"*100 for i in range(100)}}
+            new={"rows":{f"key{i}":"new"*100 for i in range(100)}}
+            self.source.write_bytes(c.canonical(old)+b"\n")
+            c.pack(self.source,self.store)
+            self.source.write_bytes(c.canonical(new)+b"\n")
+            c.pack(self.source,self.store)
+            m=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(m["base"],m["state"])
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.source.read_bytes(),self.output.read_bytes())
+
+    def test_noncanonical_delta_falls_back_to_fixed(self):
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9),patch.object(c,"SHARD_BYTES",8):
+            self.source.write_bytes(b'{"z": 2, "a":1}\n')
+            c.pack(self.source,self.store)
+            self.assertTrue((self.store/"checkpoint/part-000000.bin").exists())
+            self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+            self.assertEqual(self.output.read_bytes(),self.source.read_bytes())
+
     def test_corruption_and_receipt(self):
         rel="receipts/2026-12/123-1.json"
         receipt=self.store/rel

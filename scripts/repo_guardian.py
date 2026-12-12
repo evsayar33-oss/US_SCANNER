@@ -794,7 +794,20 @@ def audit(repo, apply=False, archive=True):
         if st.get("truncated"):
             raise ValueError("incomplete FSI tree")
         files = {x["path"]: x["size"] for x in st["tree"] if x.get("type") == "blob"}
-        metrics["fsi_state_bytes"] = files.get("state.json", 0) + sum(v for k,v in files.items() if re.fullmatch(r"checkpoint/part-[0-9]{6}\.bin",k))
+        metrics["fsi_state_bytes"] = files.get("state.json", 0) + sum(v for k,v in files.items() if re.fullmatch(r"checkpoint/(?:part-[0-9]{6}|chunk-[0-9a-f]{64})\.bin",k))
+        metrics["fsi_transport_bytes"] = metrics["fsi_state_bytes"]
+        if any(k.startswith("checkpoint/chunk-") for k in files):
+            item=api(f"repos/{repo}/contents/checkpoint.json?ref={fs}")
+            manifest=json.loads(base64.b64decode(item["content"]))
+            if manifest.get("schema")!="fsi.checkpoint.v1" or manifest.get("layout") not in ("anchored-sha256-v1","canonical-key-buckets-v1","base-delta-zlib-v1"):
+                raise ValueError("unrecognized FSI chunk layout")
+            sizes=[p["file"]["bytes"] for p in manifest["parts"]]
+            if (not sizes or any(type(v) is not int or not 0<v<=4*MIB for v in sizes)
+                    or type(manifest["state"]["bytes"]) is not int or manifest["state"]["bytes"]<=0
+                    or (manifest["layout"]=="anchored-sha256-v1" and sum(sizes)!=manifest["state"]["bytes"])
+                    or any(files.get(p["path"])!=p["file"]["bytes"] for p in manifest["parts"])):
+                raise ValueError("inconsistent FSI chunk inventory")
+            metrics["fsi_state_bytes"]=manifest["state"]["bytes"]
         metrics["fsi_receipt_bytes"] = sum(v for k,v in files.items() if k.startswith("receipts/"))
         metrics["fsi_receipt_count"] = sum(1 for k in files if k.startswith("receipts/"))
         metrics["fsi_latest_bytes"] = files.get("latest.json",0)
