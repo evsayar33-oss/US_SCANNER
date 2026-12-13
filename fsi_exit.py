@@ -14,6 +14,18 @@ POLICIES=tuple(
       {"id":"fundamental_or_trail_400","kind":"fundamental_trail","trail":400,"activation":400}]
 )
 
+# Append-only research: earlier event registrations keep their exact policies.
+# New variants use separate descriptive groups and do not compete in the
+# legacy selector whose family-level coverage predates these policies.
+LEGACY_POLICY_IDS=frozenset(r["id"] for r in POLICIES)
+POLICIES=POLICIES+(
+    {"id":"no_followthrough_5","kind":"followthrough","h":5},
+    {"id":"recovery_after_adverse_200","kind":"recovery","adverse":200},
+    {"id":"decay_target_600_300_100","kind":"decay_target","stop":400},
+    {"id":"fundamental_or_no_followthrough_5","kind":"fundamental_followthrough","h":5},
+)
+CHALLENGER_IDS=frozenset(r["id"] for r in POLICIES)-LEGACY_POLICY_IDS
+
 def register(p):
     if p.get("fundamental_scope") and (p.get("low_liquidity") or p.get("ownership_scope")):
         p["exit_research"]={"version":VERSION,"policies":[dict(r) for r in POLICIES],"adverse_events":[]}
@@ -42,7 +54,7 @@ def simulate(policy,rows,market,days,direction,adverse_events=()):
         # An event detected after the first entry day is actionable at the
         # first later session open. No retrospective news or amended clock.
         adverse=any(v["polarity"]==-direction and days[0]<=v["observed_day"]<d for v in adverse_events)
-        if j and (signal or (policy["kind"] in ("fundamental","fundamental_trail") and adverse)):
+        if j and (signal or (policy["kind"] in ("fundamental","fundamental_trail","fundamental_followthrough") and adverse)):
             px=rows[d][0]; m=market[d][0]
             reason=signal or "FUNDAMENTAL_REVERSAL"
             break
@@ -57,7 +69,12 @@ def simulate(policy,rows,market,days,direction,adverse_events=()):
             if ret<=-policy["stop"]:signal="STOP"
             elif ret>=policy["target"]:signal="TARGET"
         if kind in ("trail","fundamental_trail") and peak>=policy["activation"] and peak-ret>=policy["trail"]:signal="TRAIL"
-        if kind=="followthrough" and j+1==policy["h"] and ret<=0:signal="NO_FOLLOWTHROUGH"
+        if kind in ("followthrough","fundamental_followthrough") and j+1==policy["h"] and ret<=0:signal="NO_FOLLOWTHROUGH"
+        if kind=="recovery" and trough<=-policy["adverse"] and ret>=0:signal="RECOVERY"
+        if kind=="decay_target":
+            target=600 if j+1<5 else 300 if j+1<10 else 100
+            if ret<=-policy["stop"]:signal="STOP"
+            elif ret>=target:signal="DECAY_TARGET"
     gross=direction*(px/start-1)*10000
     excess=gross-direction*(m/bench-1)*10000
     return {"exit":d,"sessions":j+1,"reason":reason,"gross_bps":round(gross,3),"excess_bps":round(excess,3),
@@ -128,7 +145,7 @@ def overview(state):
         if not enough("development",30,20,8):continue
         options=[]
         for tag,parts2 in groups.items():
-            if not tag.startswith(family+":"):continue
+            if not tag.startswith(family+":") or tag.rsplit(":",1)[-1] not in LEGACY_POLICY_IDS:continue
             d=parts2.get("development",{})
             if d.get("net_bps_by_cost",{}).get("70",0)>0 and d.get("excess_bps_by_cost",{}).get("70",0)>0 and d.get("mean_improvement_vs_time20_bps",0)>0:
                 options.append((d["mean_improvement_vs_time20_bps"],tag))
@@ -139,5 +156,5 @@ def overview(state):
         if enough("issuer_holdout",18,12,5) and h:
             status="INDEPENDENT_POSITIVE_EXPLORATORY" if h["mean_improvement_vs_time20_bps"]>0 and h["net_bps_by_cost"]["70"]>0 and h["excess_bps_by_cost"]["70"]>0 else "INDEPENDENT_NO_PASS"
         candidates[family]={"policy":tag,"status":status}
-    return {"version":VERSION,"development_selected":candidates,"pending_events":sum(bool(p.get("exit_research")) for p in state.get("pending",{}).values()),"policy_count":len(POLICIES),"policies":list(POLICIES),"measured_direction_windows":book.get("measured",0),
+    return {"version":VERSION,"development_selected":candidates,"pending_events":sum(bool(p.get("exit_research")) for p in state.get("pending",{}).values()),"policy_count":len(POLICIES),"policies":list(POLICIES),"new_dynamic_challengers":sorted(CHALLENGER_IDS),"challenger_selection":"DESCRIPTIVE_ONLY_NEW_REGISTRATIONS","measured_direction_windows":book.get("measured",0),
             "missing_direction_windows":book.get("missing",0),"groups":groups,"trade_authorized":False}
