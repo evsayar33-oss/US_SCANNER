@@ -96,8 +96,52 @@ def init(state):
 
 def count(s,k,n=1):s["counts"][k]=s["counts"].get(k,0)+n
 
+def refill_mutations(s):
+    """Reconstruct queued children from compact, durable parent definitions.
+    A full queue defers work; it does not erase research opportunities.
+    """
+    backlog=s.setdefault("deferred_mutations",{})
+    queued={c["id"] for c in s["mutations"]}
+    for token,row in list(backlog.items())[:MAX_MUTATIONS]:
+        remaining=[]
+        for kind in row["kinds"]:
+            c=mutation(row["recipe"],kind,row["origin"])
+            if not c or c["id"] in s["seen"] or c["id"] in queued:
+                continue
+            if len(s["mutations"])>=MAX_MUTATIONS:
+                remaining.append(kind)
+                continue
+            s["mutations"].append(c);queued.add(c["id"])
+            count(s,row["origin"]+"_variants_queued")
+        if remaining:row["kinds"]=remaining
+        else:del backlog[token]
+        if len(s["mutations"])>=MAX_MUTATIONS:break
+
+
+def admission_plan(s):
+    """Adjust only research allocation using available backlog, not holdout PnL.
+    Keep at least two of six slots for independent grammar exploration, and
+    at least one per nonempty mutation lane when both have candidates.
+    """
+    positive=sum(c.get("origin")=="development_positive" for c in s["mutations"])
+    failure=sum(c.get("origin")=="development_failure" for c in s["mutations"])
+    if positive and failure:
+        if positive>2*failure:p,f=3,1
+        elif failure>2*positive:p,f=1,3
+        else:p,f=2,2
+    else:p,f=(3,0) if positive else (0,3) if failure else (0,0)
+    p=min(positive,p);f=min(failure,f)
+    # Give spare mutation slots to the other queue, within its maximum.
+    if positive and failure:
+        while p+f<4 and (p<min(positive,3) or f<min(failure,3)):
+            if p<min(positive,3) and (positive-p>=failure-f or f>=min(failure,3)):p+=1
+            else:f+=1
+    return ["development_positive"]*p+["development_failure"]*f+[None]*(BUDGET-p-f)
+
+
 def evaluate(state,*unused):
     s=init(state);s["cycle"]+=1;receipts=[]
+    refill_mutations(s)
     # Keep active candidates through 45 research cycles, then rotate without
     # losing any observed outcome. A failure may create alternatives; sparse
     # evidence is not a failure. Only independent development issuers tune.
@@ -117,25 +161,27 @@ def evaluate(state,*unused):
             origin="development_failure" if failed else "development_positive"
             count(s,"development_no_pass" if failed else "development_positive")
             kinds=("reverse","horizon","method","relax","tighten","drop","family") if failed else ("horizon","relax","tighten","method","drop","mode","add")
-            for kind in kinds:
-                c=mutation(r,kind,origin)
-                if c and c["id"] not in s["seen"] and len(s["mutations"])<MAX_MUTATIONS and not any(x["id"]==c["id"] for x in s["mutations"]):
-                    s["mutations"].append(c)
-                    count(s,origin+"_variants_queued")
+            token=rid+":"+origin
+            backlog=s["deferred_mutations"]
+            backlog.setdefault(token,{"recipe":r,"origin":origin,"kinds":list(kinds)})
+            refill_mutations(s)
         if not failed:s["event_waiting"][rid]=r
         evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
         receipts.append(evidence);s["recent"]=(s["recent"]+[evidence])[-24:];del s["event_active"][rid]
-    for _ in range(BUDGET):
-        if len(s["seen"])>=MAX_SEEN or len(s["event_active"])>=MAX_ACTIVE:break
-        # Preserve independent exploration and a failure-recovery lane.
-        # Positive development evidence can use up to three of six slots.
-        preferred="development_positive" if _<3 else "development_failure" if _==3 else None
+    plan=admission_plan(s)
+    s["last_admission_plan"]={"positive":plan.count("development_positive"),
+        "failure":plan.count("development_failure"),"independent":plan.count(None),
+        "basis":"mutation_backlog_only","admitted":0}
+    reserve_waiting=bool(s["event_waiting"] and s["cycle"]%3==0)
+    for preferred in plan:
+        if len(s["seen"])>=MAX_SEEN or len(s["event_active"])>=MAX_ACTIVE-int(reserve_waiting):break
         index=next((i for i,c in enumerate(s["mutations"]) if c.get("origin")==preferred),None) if preferred else None
         if index is not None:r=s["mutations"].pop(index)
         else:
             r=generated(s["cursor"]);s["cursor"]+=1
         if r["id"] in s["seen"]:continue
         s["seen"][r["id"]]=1;s["event_active"][r["id"]]={"recipe":r,"created_cycle":s["cycle"],"observations":0}
+        s["last_admission_plan"]["admitted"]+=1
         count(s,"event_generated");receipts.append({"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r})
     if s["event_waiting"] and len(s["event_active"])<MAX_ACTIVE and s["cycle"]%3==0:
         rid=next(iter(s["event_waiting"]));r=s["event_waiting"].pop(rid);s["event_active"][rid]={"recipe":r,"created_cycle":s["cycle"],"observations":0};count(s,"waiting_reopened")
@@ -194,5 +240,6 @@ def overview(state):
             "on_verified_exhaustion_without_positive":"NEW_THRESHOLDS_CALCULATIONS_EVENTS_OR_SEPARATE_TECHNICAL_RESEARCH",
             "technical_entry_enabled":False},"version":VERSION,"research_scope":"FUNDAMENTAL_ONLY","cycle":s["cycle"],"counts":s["counts"],"frontier":s["cursor"],
         "active_price":0,"price_feature_count":0,"active_event":len(s["event_active"]),"forward_price":0,"event_waiting":len(s["event_waiting"]),
-        "mutation_queue":len(s["mutations"]),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
+        "mutation_queue":len(s["mutations"]),"deferred_mutation_parents":len(s.get("deferred_mutations",{})),
+        "research_allocation":s.get("last_admission_plan"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
         "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],"trade_authorized":False}
