@@ -52,14 +52,28 @@ def replay(ticket,series,sessions):
     r["fundamental_exit_status"]="BLOCKED_SUBSEQUENT_EVENT_CLOCK"
     return r
 
-def run(receipt_dir,state_dir,loader,now,limit=8):
+def select_batch(records,progress,now,limit=96,max_symbols=24):
+    """Cold-first bounded replay. Immutable missing original labels cannot
+    improve under the same key; changed original receipt gets a new key."""
+    epoch=int(now.timestamp())
+    permanent={"MEASURED_ARCHIVAL_ASSOCIATION","BLOCKED_ORIGINAL_ENDPOINT"}
+    keys=[k for k in records if progress.get(k,{}).get("status") not in permanent
+          and (not progress.get(k) or epoch-progress[k].get("checked_ts",0)>=7*86400)]
+    keys.sort(key=lambda k:(progress.get(k,{}).get("attempts",0),records[k]["event"]["source_time"],k))
+    symbols=set();batch=[]
+    for k in keys:
+        sym=records[k]["event"]["symbol"]
+        if sym not in symbols and len(symbols)>=max_symbols:continue
+        symbols.add(sym);batch.append(records[k])
+        if len(batch)>=limit:break
+    return batch
+
+def run(receipt_dir,state_dir,loader,now,limit=96):
     state_dir=Path(state_dir);state_dir.mkdir(parents=True,exist_ok=True)
     state_file=state_dir/"progress.json"
     progress=json.loads(state_file.read_text()) if state_file.exists() else {}
     records=inventory(receipt_dir)
-    keys=[k for k in records if progress.get(k,{}).get("status")!="MEASURED_ARCHIVAL_ASSOCIATION"]
-    keys.sort(key=lambda k:(progress.get(k,{}).get("attempts",0),records[k]["event"]["source_time"],k))
-    batch=[records[k] for k in keys[:limit]]
+    batch=select_batch(records,progress,now,limit)
     sessions=sessions_for(now,now.date().isoformat())
     series=loader(sorted({x["event"]["symbol"] for x in batch}|{INDEX})) if batch else {}
     results=[]
@@ -67,7 +81,7 @@ def run(receipt_dir,state_dir,loader,now,limit=8):
         r=replay(ticket,series,sessions);k=r["key"];results.append(r)
         p=state_dir/"receipts"/(k+"-"+digest(r)+".json");p.parent.mkdir(exist_ok=True)
         if not p.exists():p.write_text(json.dumps(r,sort_keys=True,allow_nan=False)+"\n")
-        progress[k]={"status":r["status"],"attempts":progress.get(k,{}).get("attempts",0)+1,"receipt_sha":digest(r)}
+        progress[k]={"status":r["status"],"attempts":progress.get(k,{}).get("attempts",0)+1,"receipt_sha":digest(r),"checked_ts":int(now.timestamp())}
     state_file.write_text(json.dumps(progress,sort_keys=True)+"\n")
     return {"schema":VERSION,"inventory":len(records),"measured_total":sum(v["status"]=="MEASURED_ARCHIVAL_ASSOCIATION" for v in progress.values()),"results":results}
 
