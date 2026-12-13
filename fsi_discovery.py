@@ -139,7 +139,7 @@ def admission_plan(s):
     return ["development_positive"]*p+["development_failure"]*f+[None]*(BUDGET-p-f)
 
 
-def evaluate(state,*unused):
+def evaluate(state,*unused,peer_candidates=()):
     s=init(state);s["cycle"]+=1;receipts=[]
     refill_mutations(s)
     # Keep active candidates through 45 research cycles, then rotate without
@@ -167,22 +167,53 @@ def evaluate(state,*unused):
             refill_mutations(s)
         if not failed:s["event_waiting"][rid]=r
         evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
+        if "transfer" in v:evidence["transfer"]=v["transfer"]
         receipts.append(evidence);s["recent"]=(s["recent"]+[evidence])[-24:];del s["event_active"][rid]
+    # Keep local discovery/mutation budget and reserve at least two grammar slots.
+    # A peer design consumes one otherwise independent slot, never a settlement.
+    pending=s.setdefault("peer_pending",{})
+    queued={r["id"] for r in s["mutations"]}
+    for rid in list(pending):
+        if rid in s["seen"] or rid in queued:del pending[rid]
+    deferred=0
+    for item in peer_candidates:
+        rid=item["recipe"]["id"]
+        if rid in s["seen"] or rid in queued or rid in pending:continue
+        if len(pending)>=128:deferred+=1;continue
+        pending[rid]=item
     plan=admission_plan(s)
+    if pending and plan.count(None)>2:
+        plan[plan.index(None)]="peer_development"
+    s["peer_learning"]={"pending":len(pending),"deferred_capacity":deferred,"admitted":0,
+                        "research_only":True,"trade_authorized":False}
     s["last_admission_plan"]={"positive":plan.count("development_positive"),
         "failure":plan.count("development_failure"),"independent":plan.count(None),
-        "basis":"mutation_backlog_only","admitted":0}
+        "basis":"mutation_backlog_with_bounded_peer_design","peer":plan.count("peer_development"),"admitted":0}
     reserve_waiting=bool(s["event_waiting"] and s["cycle"]%3==0)
     for preferred in plan:
         if len(s["seen"])>=MAX_SEEN or len(s["event_active"])>=MAX_ACTIVE-int(reserve_waiting):break
-        index=next((i for i,c in enumerate(s["mutations"]) if c.get("origin")==preferred),None) if preferred else None
-        if index is not None:r=s["mutations"].pop(index)
+        transfer=None
+        if preferred=="peer_development":
+            while pending:
+                rid=next(iter(pending));item=pending.pop(rid)
+                if rid not in s["seen"]:
+                    transfer=item["proof"];r=item["recipe"];break
+        index=next((i for i,c in enumerate(s["mutations"]) if c.get("origin")==preferred),None) if preferred and preferred!="peer_development" else None
+        if transfer is not None:pass
+        elif index is not None:r=s["mutations"].pop(index)
         else:
             r=generated(s["cursor"]);s["cursor"]+=1
         if r["id"] in s["seen"]:continue
         s["seen"][r["id"]]=1;s["event_active"][r["id"]]={"recipe":r,"created_cycle":s["cycle"],"observations":0}
         s["last_admission_plan"]["admitted"]+=1
-        count(s,"event_generated");receipts.append({"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r})
+        evidence={"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r}
+        if transfer is not None:
+            s["event_active"][r["id"]]["transfer"]=transfer
+            evidence["transfer"]=transfer
+            s["peer_learning"]["admitted"]+=1
+            count(s,"peer_design_admitted")
+        count(s,"event_generated");receipts.append(evidence)
+    s["peer_learning"]["pending"]=len(pending)
     if s["event_waiting"] and len(s["event_active"])<MAX_ACTIVE and s["cycle"]%3==0:
         rid=next(iter(s["event_waiting"]));r=s["event_waiting"].pop(rid);s["event_active"][rid]={"recipe":r,"created_cycle":s["cycle"],"observations":0};count(s,"waiting_reopened")
     return receipts
@@ -241,5 +272,5 @@ def overview(state):
             "technical_entry_enabled":False},"version":VERSION,"research_scope":"FUNDAMENTAL_ONLY","cycle":s["cycle"],"counts":s["counts"],"frontier":s["cursor"],
         "active_price":0,"price_feature_count":0,"active_event":len(s["event_active"]),"forward_price":0,"event_waiting":len(s["event_waiting"]),
         "mutation_queue":len(s["mutations"]),"deferred_mutation_parents":len(s.get("deferred_mutations",{})),
-        "research_allocation":s.get("last_admission_plan"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
+        "research_allocation":s.get("last_admission_plan"),"peer_learning":s.get("peer_learning"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
         "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],"trade_authorized":False}
