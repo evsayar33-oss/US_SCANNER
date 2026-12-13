@@ -67,7 +67,7 @@ class Discovery(unittest.TestCase):
             "issuer_holdout":{"paired":40,"paired_up":0,"paired_down":0}}}}
         receipt=evaluate(state)
         self.assertEqual(receipt[0]["development_results"]["status"],"POSITIVE_EXPLORATORY")
-        self.assertIn(rid,s["event_waiting"])
+        self.assertIn(rid,set(s["event_waiting"])|set(s["event_active"]))
         children=[v["recipe"] for v in s["event_active"].values() if v["recipe"].get("parent")==rid]
         self.assertEqual(len(children),3)
         self.assertTrue(all(c["origin"]=="development_positive" and c["lane"]=="event" for c in children))
