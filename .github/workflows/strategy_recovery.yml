@@ -1,10 +1,10 @@
 name: Historical fundamental exit recovery
 on:
   push:
-    branches: ['fix/strategy-recovery-*', 'fix/recovery-bounded-throughput-*', 'fix/recovery-bounded-storage-*', main]
-    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','.github/workflows/strategy_recovery.yml']
+    branches: ['fix/strategy-recovery-*', 'fix/recovery-bounded-throughput-*', 'fix/recovery-bounded-storage-*', 'fix/recovery-cold-publication-*', main]
+    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
   pull_request:
-    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','.github/workflows/strategy_recovery.yml']
+    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:
@@ -27,6 +27,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p test_fsi_recovery.py -v
       - run: python -m unittest discover -s tests -p test_recovery_storage.py -v
+      - run: python -m unittest discover -s tests -p test_recovery_cold.py -v
       - name: Read immutable original receipts
         if: github.event_name != 'pull_request'
         run: |
@@ -43,6 +44,14 @@ jobs:
       - name: Bounded real data replay
         if: github.event_name != 'pull_request'
         run: python fsi_recovery.py --receipts "$RUNNER_TEMP/original/receipts" --state "$RUNNER_TEMP/recovery/recovery-evidence" --output recovery-results.json
+      - name: Seal new recovery payloads outside Git history
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [ "$GITHUB_REF" != refs/heads/main ]; then args+=(--dry-run); fi
+          python -m recovery_cold --state "$RUNNER_TEMP/recovery/recovery-evidence" --worktree "$RUNNER_TEMP/recovery" "${args[@]}"
       - name: Preserve receipts only on isolated branch
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
