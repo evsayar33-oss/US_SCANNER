@@ -1,12 +1,12 @@
 name: Historical fundamental exit recovery
 on:
   push:
-    branches: ['fix/strategy-recovery-*', main]
+    branches: ['fix/strategy-recovery-*', 'fix/recovery-bounded-throughput-*', main]
     paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','.github/workflows/strategy_recovery.yml']
   pull_request:
     paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','.github/workflows/strategy_recovery.yml']
   schedule:
-    - cron: '23 4 * * 3'
+    - cron: '23 4 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add recovery-evidence
           if ! git diff --cached --quiet; then
-            git commit -m "Preserve archival recovery receipts"
+            git commit -m "Preserve archival recovery receipts [skip ci]"
             git push origin HEAD:refs/heads/strategy-recovery-state
           fi
       - uses: actions/upload-artifact@v4

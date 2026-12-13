@@ -16,3 +16,14 @@ class Recovery(unittest.TestCase):
         self.assertAlmostEqual(r["sides"]["1"]["policies"]["time_20"]["delta_vs_original_bps"],0,places=2)
         rows[ds[21]]=(100.,110.,90.,104.,1000.)
         self.assertEqual(replay(t,{"X":rows,INDEX:market},ds)["status"],"BLOCKED_REVISED_ENDPOINT")
+
+    def test_batch_is_bounded_and_permanent_missing_not_retried(self):
+        from fsi_recovery import select_batch
+        from datetime import datetime,timezone
+        records={str(i):{"key":str(i),"event":{"symbol":str(i%30),"source_time":"2026-01-01"}} for i in range(150)}
+        now=datetime(2026,12,13,tzinfo=timezone.utc)
+        state={"0":{"status":"BLOCKED_ORIGINAL_ENDPOINT"},"1":{"status":"BLOCKED_COMPLETE_PATH","checked_ts":int(now.timestamp())}}
+        batch=select_batch(records,state,now,limit=96,max_symbols=24)
+        self.assertLessEqual(len(batch),96)
+        self.assertLessEqual(len({x["event"]["symbol"] for x in batch}),24)
+        self.assertNotIn("0",{x["key"] for x in batch});self.assertNotIn("1",{x["key"] for x in batch})
