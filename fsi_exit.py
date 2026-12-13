@@ -111,6 +111,11 @@ def overview(state):
                 "excess_bps_by_cost":{str(c):round(t["excess"]/n-c,2) for c in COSTS},
                 "mean_improvement_vs_time20_bps":round(t["delta_vs_time20"]/n,2),"mean_adverse_close_bps":round(t["mae"]/n,2),
                 "mean_favorable_close_bps":round(t["mfe"]/n,2),"mean_sessions":round(t["sessions"]/n,2),
+                # Session count includes exit session for open exits. Not portfolio
+                # exposure, annualized return, or actual cash availability.
+                "net_bps_per_event_session_by_cost":{str(c):round((t["gross"]-n*c)/t["sessions"],3) for c in COSTS} if t["sessions"]>0 else {},
+                "excess_bps_per_event_session_by_cost":{str(c):round((t["excess"]-n*c)/t["sessions"],3) for c in COSTS} if t["sessions"]>0 else {},
+                "mean_sessions_saved_vs_time20":round(MAX_HOLD-t["sessions"]/n,3),
                 "win_fraction_70bps":round(t["wins70"]/n,4),"reasons":t["reasons"],"recent_blocks":g["recent_blocks"],
                 "archived_blocks":g["archived_blocks"],"status":"EXPLORATORY_ONLY"}
     # Only development ranks policies. Holdout checks the selected policy

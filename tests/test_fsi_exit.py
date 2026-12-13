@@ -38,7 +38,13 @@ class ExitResearch(unittest.TestCase):
         receipts=settle(state,{"A":r},m,ds,ds[81])
         x=next(x["exit_research"] for x in receipts if x["horizon"]==20)
         self.assertEqual(len(x["policies"]),2*len(POLICIES))
-        self.assertEqual(overview(state)["measured_direction_windows"],2)
+        report=overview(state)
+        self.assertEqual(report["measured_direction_windows"],2)
+        for tag, parts in report["groups"].items():
+            for value in parts.values():
+                self.assertAlmostEqual(value["mean_sessions_saved_vs_time20"],20-value["mean_sessions"],places=2)
+                self.assertAlmostEqual(value["net_bps_per_event_session_by_cost"]["70"],
+                                       value["net_bps_by_cost"]["70"]/value["mean_sessions"],places=1)
         self.assertFalse(settle(state,{"A":r},m,ds,ds[81]))
         self.assertEqual(overview(state)["measured_direction_windows"],2)
     def test_missing_does_not_assume_fill(self):
