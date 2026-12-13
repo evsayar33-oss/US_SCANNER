@@ -58,10 +58,30 @@ class ExitResearch(unittest.TestCase):
         self.assertEqual(a["reason"],"RECOVERY")
         self.assertAlmostEqual(a["gross_bps"],-100)
         self.assertEqual(len(LEGACY_POLICY_IDS),17)
-        self.assertEqual(len(CHALLENGER_IDS),4)
+        self.assertEqual(len(CHALLENGER_IDS),10)
         old={"fundamental_scope":True,"low_liquidity":True}
         lock(old)
-        self.assertEqual(len(old["exit_research"]["policies"]),21)
+        self.assertEqual(len(old["exit_research"]["policies"]),27)
+        locked=old["exit_research"]
+        lock(old)
+        self.assertIs(old["exit_research"],locked)
+        broad={"fundamental_scope":True,"low_liquidity":False}
+        lock(broad)
+        self.assertEqual(broad["exit_research"]["scope"],"marketwide")
+
+    def test_joint_fundamental_bracket_and_marketwide_isolation(self):
+        ds,r,m=path();days=ds[61:81]
+        a=simulate({"kind":"fundamental_bracket","target":600,"stop":200},r,m,days,1)
+        self.assertEqual(a["exit"],days[1])
+        self.assertEqual(a["reason"],"TARGET")
+        from fsi_exit import register as lock, settle as settle_exit
+        p={"fundamental_scope":True,"low_liquidity":False,"tier":"reported_snapshot","family":"financial","symbol":"A"}
+        lock(p)
+        state={}
+        settle_exit(state,p,r,m,days,"2026-03")
+        self.assertNotIn("exit_research",state)
+        self.assertEqual(overview(state)["marketwide_exploration"]["measured_direction_windows"],2)
+        self.assertFalse(overview(state)["marketwide_exploration"]["development_selected"])
 
     def test_missing_does_not_assume_fill(self):
         ds,r,m=path();days=ds[61:81];del r[days[1]]

@@ -24,11 +24,24 @@ POLICIES=POLICIES+(
     {"id":"decay_target_600_300_100","kind":"decay_target","stop":400},
     {"id":"fundamental_or_no_followthrough_5","kind":"fundamental_followthrough","h":5},
 )
+# Each new policy is frozen at first registration, never backfilled.
+JOINT_POLICIES=(
+    {"id":"fundamental_or_bracket_600_200","kind":"fundamental_bracket","target":600,"stop":200},
+    {"id":"fundamental_or_bracket_300_200","kind":"fundamental_bracket","target":300,"stop":200},
+    {"id":"fundamental_or_trail_200","kind":"fundamental_trail","trail":200,"activation":200},
+    {"id":"fundamental_or_recovery_400","kind":"fundamental_recovery","adverse":400},
+    {"id":"fundamental_or_decay_target","kind":"fundamental_decay","stop":400},
+    {"id":"fundamental_or_no_followthrough_10","kind":"fundamental_followthrough","h":10},
+)
+POLICIES=POLICIES+JOINT_POLICIES
 CHALLENGER_IDS=frozenset(r["id"] for r in POLICIES)-LEGACY_POLICY_IDS
 
 def register(p):
-    if p.get("fundamental_scope") and (p.get("low_liquidity") or p.get("ownership_scope")):
-        p["exit_research"]={"version":VERSION,"policies":[dict(r) for r in POLICIES],"adverse_events":[]}
+    if p.get("fundamental_scope") and not p.get("exit_research"):
+        # Broad fundamental-event scope is descriptive and separated from the
+        # original low-liquidity/ownership population.
+        scope="legacy_population" if p.get("low_liquidity") or p.get("ownership_scope") else "marketwide"
+        p["exit_research"]={"version":VERSION,"policies":[dict(r) for r in POLICIES],"adverse_events":[],"scope":scope}
 
 def observe(p,e,observed,day):
     """Only live, subsequently observed signed financial changes can invalidate."""
@@ -54,7 +67,7 @@ def simulate(policy,rows,market,days,direction,adverse_events=()):
         # An event detected after the first entry day is actionable at the
         # first later session open. No retrospective news or amended clock.
         adverse=any(v["polarity"]==-direction and days[0]<=v["observed_day"]<d for v in adverse_events)
-        if j and (signal or (policy["kind"] in ("fundamental","fundamental_trail","fundamental_followthrough") and adverse)):
+        if j and (signal or (policy["kind"].startswith("fundamental") and adverse)):
             px=rows[d][0]; m=market[d][0]
             reason=signal or "FUNDAMENTAL_REVERSAL"
             break
@@ -65,13 +78,13 @@ def simulate(policy,rows,market,days,direction,adverse_events=()):
             px=rows[d][3];m=market[d][3];reason="FIXED_TIME";break
         if j==MAX_HOLD-1:
             px=rows[d][3];m=market[d][3];reason="TIME_CAP";break
-        if kind=="bracket":
+        if kind in ("bracket","fundamental_bracket"):
             if ret<=-policy["stop"]:signal="STOP"
             elif ret>=policy["target"]:signal="TARGET"
         if kind in ("trail","fundamental_trail") and peak>=policy["activation"] and peak-ret>=policy["trail"]:signal="TRAIL"
         if kind in ("followthrough","fundamental_followthrough") and j+1==policy["h"] and ret<=0:signal="NO_FOLLOWTHROUGH"
-        if kind=="recovery" and trough<=-policy["adverse"] and ret>=0:signal="RECOVERY"
-        if kind=="decay_target":
+        if kind in ("recovery","fundamental_recovery") and trough<=-policy["adverse"] and ret>=0:signal="RECOVERY"
+        if kind in ("decay_target","fundamental_decay"):
             target=600 if j+1<5 else 300 if j+1<10 else 100
             if ret<=-policy["stop"]:signal="STOP"
             elif ret>=target:signal="DECAY_TARGET"
@@ -91,8 +104,9 @@ def _record(group,outcome,baseline):
 def settle(state,p,rows,market,days,block):
     x=p.get("exit_research")
     if not x or x["version"]!=VERSION:return None
-    out={"version":VERSION,"status":"WAITING_DATA","policies":[]}
-    book=state.setdefault("exit_research",{"version":VERSION,"groups":{},"measured":0,"missing":0})
+    out={"version":VERSION,"status":"WAITING_DATA","policies":[],"scope":x.get("scope","legacy_population")}
+    scope=x.get("scope","legacy_population")
+    book=state.setdefault("exit_research_marketwide" if scope=="marketwide" else "exit_research",{"version":VERSION,"groups":{},"measured":0,"missing":0})
     for direction in (1,-1):
         baseline=simulate({"kind":"time","h":20},rows,market,days,direction)
         if baseline is None:
@@ -117,8 +131,8 @@ def settle(state,p,rows,market,days,block):
             out["policies"].append({"id":policy["id"],"direction":direction,**result})
     return out
 
-def overview(state):
-    book=state.get("exit_research",{})
+def overview(state, *, marketwide=False):
+    book=state.get("exit_research_marketwide" if marketwide else "exit_research",{})
     groups={}
     for tag,parts in book.get("groups",{}).items():
         groups[tag]={}
@@ -138,7 +152,7 @@ def overview(state):
     # Only development ranks policies. Holdout checks the selected policy
     # and never chooses a replacement. A positive screen remains exploratory.
     candidates={}
-    for family,parts in book.get("coverage",{}).items():
+    for family,parts in (() if marketwide else book.get("coverage",{}).items()):
         def enough(split,marks,days,issuers):
             v=parts.get(split,{}); counts=v.get("issuers",{});n=sum(counts.values())
             return n>=marks and len(v.get("days",{}))>=days and len(counts)>=issuers and max(counts.values())/n<=.30
@@ -156,5 +170,5 @@ def overview(state):
         if enough("issuer_holdout",18,12,5) and h:
             status="INDEPENDENT_POSITIVE_EXPLORATORY" if h["mean_improvement_vs_time20_bps"]>0 and h["net_bps_by_cost"]["70"]>0 and h["excess_bps_by_cost"]["70"]>0 else "INDEPENDENT_NO_PASS"
         candidates[family]={"policy":tag,"status":status}
-    return {"version":VERSION,"development_selected":candidates,"pending_events":sum(bool(p.get("exit_research")) for p in state.get("pending",{}).values()),"policy_count":len(POLICIES),"policies":list(POLICIES),"new_dynamic_challengers":sorted(CHALLENGER_IDS),"challenger_selection":"DESCRIPTIVE_ONLY_NEW_REGISTRATIONS","measured_direction_windows":book.get("measured",0),
+    return {"version":VERSION,"marketwide_exploration":overview(state,marketwide=True) if not marketwide else None,"development_selected":candidates,"pending_events":sum(bool(p.get("exit_research")) for p in state.get("pending",{}).values()),"policy_count":len(POLICIES),"policies":list(POLICIES),"new_dynamic_challengers":sorted(CHALLENGER_IDS),"challenger_selection":"DESCRIPTIVE_ONLY_NEW_REGISTRATIONS","measured_direction_windows":book.get("measured",0),
             "missing_direction_windows":book.get("missing",0),"groups":groups,"trade_authorized":False}

@@ -71,7 +71,7 @@ The autonomous grammar covers 30 single conditions and 405 two-condition
 combinations with three threshold levels and 5/10/20-session outcomes in both
 directions. Pairs rotate fairly; development-only failures can generate bounded
 threshold alternatives. Independent issuer holdout, existing matched benchmark
-controls, costs and 21 exit policies apply (17 original policies plus 4 independently registered exploratory dynamic exits; no historical backfill). An insufficient sample is not a
+controls, costs and 27 exit policies apply (17 original plus 10 exploratory dynamic exits). New fundamental market-wide registrations are isolated from the legacy low-liquidity/ownership research population; no historical backfill or change to the original selector. An insufficient sample is not a
 failed hypothesis. Pending same-source/issuer windows do not overlap; at most
 96 ownership registrations are pending and 12 additional price requests serve
 their controls fairly; up to two additional ownership snapshot targets per cycle
