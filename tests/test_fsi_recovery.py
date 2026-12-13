@@ -27,3 +27,22 @@ class Recovery(unittest.TestCase):
         self.assertLessEqual(len(batch),96)
         self.assertLessEqual(len({x["event"]["symbol"] for x in batch}),24)
         self.assertNotIn("0",{x["key"] for x in batch});self.assertNotIn("1",{x["key"] for x in batch})
+
+    def test_capability_change_requeues_without_rewriting_original(self):
+        import json,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from fsi_recovery import inventory,select_batch
+        from datetime import datetime,timezone
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"old.json"; original={"archival_events":[{"id":"a","symbol":"X","source_time":"2026-01-01","status":"ARCHIVAL_ASSOCIATION_ONLY"}]}
+            p.write_text(json.dumps(original)); before=p.read_bytes()
+            with patch("fsi_recovery.capability",return_value="a"):
+                first=inventory(d)
+            with patch("fsi_recovery.capability",return_value="b"):
+                second=inventory(d)
+            k=next(iter(first)); k2=next(iter(second));self.assertNotEqual(k,k2)
+            self.assertEqual(first[k]["original_sha"],second[k2]["original_sha"])
+            state={k:{"status":"MEASURED_ARCHIVAL_ASSOCIATION"}}
+            self.assertEqual([x["key"] for x in select_batch(second,state,datetime.now(timezone.utc))],[k2])
+            self.assertEqual(p.read_bytes(),before)

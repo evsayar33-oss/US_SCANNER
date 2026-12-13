@@ -2,9 +2,9 @@ name: Historical fundamental exit recovery
 on:
   push:
     branches: ['fix/strategy-recovery-*', 'fix/recovery-bounded-throughput-*', 'fix/recovery-bounded-storage-*', 'fix/recovery-cold-publication-*', main]
-    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
+    paths: ['fsi.py','fsi_engine.py','fsi_exit.py','fsi_sources.py','requirements.txt','fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
   pull_request:
-    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
+    paths: ['fsi.py','fsi_engine.py','fsi_exit.py','fsi_sources.py','requirements.txt','fsi_recovery.py','tests/test_fsi_recovery.py','recovery_storage.py','tests/test_recovery_storage.py','recovery_cold.py','tests/test_recovery_cold.py','.github/workflows/strategy_recovery.yml']
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:

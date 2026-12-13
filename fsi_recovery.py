@@ -7,24 +7,30 @@ from fsi import sessions_for,TR
 from fsi_engine import INDEX,COSTS,clock,window
 from fsi_exit import POLICIES,simulate
 
-VERSION="fsi-archival-recovery-v1"
+VERSION="fsi-archival-recovery-v2"
 def digest(x):
     return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
+def capability():
+    root=Path(__file__).resolve().parent
+    return digest({name:hashlib.sha256((root/name).read_bytes()).hexdigest()
+                   for name in ("fsi.py","fsi_engine.py","fsi_exit.py","fsi_sources.py","fsi_recovery.py","requirements.txt")})
+
 def inventory(receipt_dir):
-    records={}
+    records={}; cap=capability()
     for p in sorted(Path(receipt_dir).rglob("*.json")):
         d=json.loads(p.read_text())
         for e in d.get("archival_events",[]):
             if e.get("status")!="ARCHIVAL_ASSOCIATION_ONLY":continue
-            k=digest({"v":VERSION,"catalog":POLICIES,"event":e})
-            records.setdefault(k,{"key":k,"event":e,"receipt":str(p.relative_to(receipt_dir))})
+            original=digest(e)
+            k=digest({"v":VERSION,"capability":cap,"catalog":POLICIES,"original":original})
+            records.setdefault(k,{"key":k,"event":e,"original_sha":original,"capability":cap,"receipt":str(p.relative_to(receipt_dir))})
     return records
 
 def replay(ticket,series,sessions):
     e=ticket["event"]
     r={"key":ticket["key"],"id":e["id"],"symbol":e["symbol"],"family":e["family"],"source_time":e["source_time"],
-       "receipt":ticket["receipt"],"research_only":True,"untouched_oos":False,"trade_authorized":False}
+       "receipt":ticket["receipt"],"original_sha":ticket.get("original_sha",digest(e)),"capability":ticket.get("capability"),"research_only":True,"untouched_oos":False,"trade_authorized":False}
     old=next((x.get("outcome") for x in e["marks"] if x["horizon"]==20),None)
     if old is None:return {**r,"status":"BLOCKED_ORIGINAL_ENDPOINT"}
     seen=clock(e["source_time"]).astimezone(TR).date().isoformat()
@@ -59,7 +65,7 @@ def select_batch(records,progress,now,limit=96,max_symbols=24):
     epoch=int(now.timestamp())
     permanent={"MEASURED_ARCHIVAL_ASSOCIATION","BLOCKED_ORIGINAL_ENDPOINT"}
     keys=[k for k in records if progress.get(k,{}).get("status") not in permanent
-          and (not progress.get(k) or epoch-progress[k].get("checked_ts",0)>=7*86400)]
+          and (not progress.get(k) or epoch-progress[k].get("checked_ts",0)>=min(30,2**min(5,max(0,progress[k].get("attempts",1)-1)))*86400)]
     keys.sort(key=lambda k:(progress.get(k,{}).get("attempts",0),records[k]["event"]["source_time"],k))
     symbols=set();batch=[]
     for k in keys:
@@ -88,12 +94,12 @@ def run(receipt_dir,state_dir,loader,now,limit=96):
     if capacity["status"]!="DEFERRED_STORAGE":store.write_json(state_file,progress)
     storage={**capacity,"added_compressed_bytes":added,"raw_receipt_bytes":raw}
     print("RECOVERY_STORAGE",json.dumps(storage,sort_keys=True))
-    return {"schema":VERSION,"inventory":len(records),"measured_total":sum(v["status"]=="MEASURED_ARCHIVAL_ASSOCIATION" for v in progress.values()),"results":results,"storage":storage}
+    return {"schema":VERSION,"inventory":len(records),"measured_total":sum(progress.get(k,{}).get("status")=="MEASURED_ARCHIVAL_ASSOCIATION" for k in records),"measured_all_versions":sum(v["status"]=="MEASURED_ARCHIVAL_ASSOCIATION" for v in progress.values()),"results":results,"storage":storage}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--receipts",required=True);p.add_argument("--state",required=True);p.add_argument("--output",required=True);a=p.parse_args()
     from fsi_sources import daily
     r=run(a.receipts,a.state,daily,datetime.now(timezone.utc))
     Path(a.output).write_text(json.dumps(r,allow_nan=False,indent=2)+"\n")
-    print(json.dumps({"inventory":r["inventory"],"measured_total":r["measured_total"],"batch":[[x["id"],x["status"]] for x in r["results"]]}))
+    print(json.dumps({"inventory":r["inventory"],"measured_total":r["measured_total"],"measured_all_versions":r["measured_all_versions"],"batch":[[x["id"],x["status"]] for x in r["results"]]}))
 if __name__=="__main__":main()
