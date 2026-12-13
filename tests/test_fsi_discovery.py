@@ -80,6 +80,35 @@ class Discovery(unittest.TestCase):
         evaluate(state)
         self.assertFalse(s["mutations"])
         self.assertFalse(any(v["recipe"].get("parent")==rid for v in s["event_active"].values()))
+    def test_saturated_mutation_queue_preserves_exact_children(self):
+        from unittest.mock import patch
+        state={};s=init(state);r=generated(2);rid=r["id"]
+        s["event_active"][rid]={"recipe":r,"created_cycle":0,"observations":40}
+        s["seen"][rid]=1;s["cycle"]=44
+        state["fundamental_shock_outcomes"]={"fundamental:discovery:"+rid:{str(r["horizon"]):{
+            "development":{"paired":40,"days":{str(i):1 for i in range(20)},"issuers":{str(i):1 for i in range(8)},
+                "paired_up":30,"paired_down":30,"peer_up":10,"peer_down":10}}}}
+        expected={c["id"] for k in ("horizon","relax","tighten","method","drop","mode","add")
+                  if (c:=mutation(r,k,"development_positive"))}
+        with patch("fsi_discovery.MAX_MUTATIONS",1):
+            evaluate(state)
+            self.assertTrue(s["deferred_mutations"])
+            self.assertLessEqual(len(s["mutations"]),1)
+            for _ in range(len(expected)+2):evaluate(state)
+        self.assertTrue(expected.issubset(s["seen"]))
+        self.assertFalse(s["deferred_mutations"])
+        self.assertGreater(s["cursor"],0)
+
+    def test_adaptive_queue_allocation_keeps_exploration_and_failure_lane(self):
+        s=init({})
+        s["mutations"]=[{"origin":"development_failure"}]*20+[{"origin":"development_positive"}]*2
+        plan=admission_plan(s)
+        self.assertEqual(plan.count("development_failure"),3)
+        self.assertEqual(plan.count("development_positive"),1)
+        self.assertEqual(plan.count(None),2)
+        s["mutations"]=[{"origin":"development_positive"}]*10
+        self.assertEqual(admission_plan(s).count(None),3)
+
     def test_not_fundamental_event_rejected(self):
         now="2026-12-10T12:00:00+00:00"
         e={"id":"x","symbol":"ABC","family":"technical","tier":"news_lead","published_at":now,"first_seen":now}
