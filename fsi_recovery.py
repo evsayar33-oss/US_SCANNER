@@ -1,5 +1,6 @@
 """Recovery of immutable archival event receipts. Historical association only."""
 import argparse, hashlib, json
+import recovery_storage as store
 from datetime import datetime,timezone
 from pathlib import Path
 from fsi import sessions_for,TR
@@ -73,17 +74,21 @@ def run(receipt_dir,state_dir,loader,now,limit=96):
     state_file=state_dir/"progress.json"
     progress=json.loads(state_file.read_text()) if state_file.exists() else {}
     records=inventory(receipt_dir)
-    batch=select_batch(records,progress,now,limit)
+    capacity=store.inspect(state_dir)
+    batch=[] if capacity["status"]=="DEFERRED_STORAGE" else select_batch(records,progress,now,min(limit,24) if capacity["status"]=="THROTTLED_STORAGE" else limit)
     sessions=sessions_for(now,now.date().isoformat())
     series=loader(sorted({x["event"]["symbol"] for x in batch}|{INDEX})) if batch else {}
-    results=[]
+    results=[];added=raw=0
     for ticket in batch:
         r=replay(ticket,series,sessions);k=r["key"];results.append(r)
-        p=state_dir/"receipts"/(k+"-"+digest(r)+".json");p.parent.mkdir(exist_ok=True)
-        if not p.exists():p.write_text(json.dumps(r,sort_keys=True,allow_nan=False)+"\n")
+        receipt=store.preserve(state_dir,k,r)
+        if receipt["receipt_sha"]!=digest(r):raise ValueError("RECOVERY_DIGEST_CONTRACT")
+        added+=receipt["added_bytes"];raw+=receipt["raw_bytes"]
         progress[k]={"status":r["status"],"attempts":progress.get(k,{}).get("attempts",0)+1,"receipt_sha":digest(r),"checked_ts":int(now.timestamp())}
-    state_file.write_text(json.dumps(progress,sort_keys=True)+"\n")
-    return {"schema":VERSION,"inventory":len(records),"measured_total":sum(v["status"]=="MEASURED_ARCHIVAL_ASSOCIATION" for v in progress.values()),"results":results}
+    if capacity["status"]!="DEFERRED_STORAGE":store.write_json(state_file,progress)
+    storage={**capacity,"added_compressed_bytes":added,"raw_receipt_bytes":raw}
+    print("RECOVERY_STORAGE",json.dumps(storage,sort_keys=True))
+    return {"schema":VERSION,"inventory":len(records),"measured_total":sum(v["status"]=="MEASURED_ARCHIVAL_ASSOCIATION" for v in progress.values()),"results":results,"storage":storage}
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--receipts",required=True);p.add_argument("--state",required=True);p.add_argument("--output",required=True);a=p.parse_args()
