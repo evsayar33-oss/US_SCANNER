@@ -53,7 +53,7 @@ def recent_prices(symbols):
 
 
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc),
-              breadth_loader=None, breadth_universe=None, fund_plan=None, ownership_external=(), ownership_extra=None):
+              breadth_loader=None, breadth_universe=None, fund_plan=None, ownership_external=(), ownership_extra=None, peer_candidates=()):
     today=now.astimezone(TR).date().isoformat()
     retire_legacy_pending(state)
     anchor=state["anchor"]; cutoff=(date.fromisoformat(anchor)-timedelta(days=1)).isoformat()
@@ -121,7 +121,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     # same cohort cutoff is computed with prior volumes only.
     todo=[s for s in selected if s not in state["historical"] and s in series]
     complete=0
-    discovery_receipts=discover(state)
+    discovery_receipts=discover(state,peer_candidates=peer_candidates)
     if market_ready:
         cutoffs={}
         for i,day in enumerate(sessions):
@@ -353,6 +353,8 @@ def main():
     out=Path(a.dir);out.mkdir(parents=True,exist_ok=True);sp=out/"state.json"
     state=json.loads(sp.read_text()) if sp.exists() else fresh_state(today)
     if state["version"]!=VERSION:raise ValueError("FSI schema mismatch")
+    from fsi_peer_learning import collect as peer_collect
+    peer_candidates,peer_status=peer_collect("bist_scanner",now)
     members,universe_status=refresh(state,now)
     # Stable ordered ring: membership changes append new listings and leave former symbols with
     # explicit missing observations; no claim of historical survivorship-free universe.
@@ -382,7 +384,8 @@ def main():
     ISSUER_GROUPS.clear();ISSUER_GROUPS.update(groups)
     now=datetime.now(timezone.utc)
     report,receipt=run_cycle(state,ring,now,sessions_for(now,state["anchor"]),disclosures=events,
-                             breadth_loader=recent_prices,breadth_universe=current,fund_plan=fund_plan,ownership_external=ownership_external,ownership_extra=own_extra)
+                             breadth_loader=recent_prices,breadth_universe=current,fund_plan=fund_plan,ownership_external=ownership_external,ownership_extra=own_extra,peer_candidates=peer_candidates)
+    report["discovery"]["peer_source"]=peer_status
     report.update({"ownership_source":{k:v for k,v in ownership_status.items() if k not in ("seen","records_cache")},"disclosure_status":status,"sec_issuers_queried":sec_ok,"sec_priority_queue":len(state.get("sec_queue",{})),"sec_errors":dict(errors),"sec_index_status":index_status,
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),
