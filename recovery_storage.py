@@ -1,0 +1,73 @@
+"""Lossless bounded receipt store. Legacy receipts remain immutable."""
+from pathlib import Path
+import gzip,hashlib,json,os,re,shutil,tempfile
+
+MIB=1024**2
+GIB=1024**3
+SOFT_BYTES=64*MIB
+HARD_BYTES=128*MIB
+MAX_RAW=1*MIB
+MAX_BATCH=16*MIB
+
+def canonical(x):
+    return json.dumps(x,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+
+def identity(x):
+    return hashlib.sha256(canonical(x)).hexdigest()
+
+def inspect(root):
+    root=Path(root);root.mkdir(parents=True,exist_ok=True)
+    total=count=0
+    for p in root.rglob("*"):
+        if p.is_symlink():raise ValueError("RECOVERY_STORE_SYMLINK")
+        if p.is_file():
+            total+=p.stat().st_size;count+=1
+    disk=shutil.disk_usage(root)
+    reserve=max(GIB,disk.total//10)
+    room=min(max(0,HARD_BYTES-total),max(0,disk.free-reserve))
+    return {"bytes":total,"files":count,"free_bytes":disk.free,"reserve_bytes":reserve,
+            "soft_bytes":SOFT_BYTES,"hard_bytes":HARD_BYTES,"write_room_bytes":room,
+            "status":"DEFERRED_STORAGE" if room<MAX_BATCH else ("THROTTLED_STORAGE" if total>=SOFT_BYTES else "READY")}
+
+def atomic(path,raw):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        name=f.name
+        try:
+            f.write(raw);f.flush();os.fsync(f.fileno())
+            f.close();os.replace(name,path)
+        finally:
+            if os.path.exists(name):os.unlink(name)
+
+def read_receipt(path,expected):
+    if path.is_symlink():raise ValueError("RECOVERY_STORE_SYMLINK")
+    opener=gzip.open if path.suffix==".gz" else open
+    with opener(path,"rb") as f:raw=f.read(MAX_RAW+1)
+    if len(raw)>MAX_RAW:raise ValueError("RECOVERY_RECEIPT_OVERSIZE")
+    obj=json.loads(raw)
+    if identity(obj)!=expected:raise ValueError("RECOVERY_RECEIPT_DIGEST")
+    return obj
+
+def preserve(root,key,obj):
+    if not re.fullmatch(r"[a-f0-9]{64}",key):raise ValueError("RECOVERY_KEY")
+    raw=canonical(obj);h=hashlib.sha256(raw).hexdigest()
+    if len(raw)>MAX_RAW:raise ValueError("RECOVERY_RECEIPT_OVERSIZE")
+    folder=Path(root)/"receipts"
+    old=folder/(key+"-"+h+".json")
+    new=folder/(key+"-"+h+".json.gz")
+    for p in (old,new):
+        if p.exists() or p.is_symlink():
+            read_receipt(p,h)
+            return {"receipt_sha":h,"added_bytes":0,"raw_bytes":len(raw)}
+    packed=gzip.compress(raw,compresslevel=6,mtime=0)
+    # Check round-trip before durable publication; original evidence is unchanged.
+    if gzip.decompress(packed)!=raw:raise ValueError("RECOVERY_ROUNDTRIP")
+    if len(packed)>inspect(root)["write_room_bytes"]:raise OSError("RECOVERY_STORAGE_BUDGET")
+    atomic(new,packed)
+    read_receipt(new,h)
+    return {"receipt_sha":h,"added_bytes":len(packed),"raw_bytes":len(raw)}
+
+def write_json(path,obj):
+    raw=canonical(obj)+b"\n"
+    if len(raw)>MAX_BATCH:raise ValueError("RECOVERY_INDEX_OVERSIZE")
+    atomic(Path(path),raw)
