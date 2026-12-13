@@ -75,8 +75,16 @@ def mutation(r,kind,origin="development_failure"):
     elif kind=="drop" and child["conditions"]:
         child["conditions"].pop()
         if len(child["conditions"])<=1:child["mode"]="all"
+    elif kind=="mode" and len(child["conditions"])>1:
+        child["mode"]=MODES[(MODES.index(r["mode"])+1)%len(MODES)]
+    elif kind=="add" and len(child["conditions"])<4:
+        used={c["feature"] for c in child["conditions"]}
+        available=[f for f in EVENT_FEATURES if f not in used]
+        index=int(key(VERSION,r["id"],"add"),16)%len(available)
+        f=available[index];child["conditions"].append({"feature":f,"method":methods(f)[0],"threshold":THRESHOLDS[f][1]})
     else:return None
-    child["id"]=recipe_id(child);return child
+    child["id"]=recipe_id(child)
+    return child if child["id"]!=r["id"] else None
 
 def init(state):
     old=state.get("discovery")
@@ -105,17 +113,25 @@ def evaluate(state,*unused):
         failed=enough and uplift<=0
         results={"paired_windows":n,"shock_rate_uplift":uplift,"status":"NO_PASS" if failed else "POSITIVE_EXPLORATORY" if enough else "INSUFFICIENT"}
         status="DEVELOPMENT_NO_PASS" if failed else "WAITING_OR_INDEPENDENT_EVIDENCE"
-        if failed:
-            count(s,"development_no_pass")
-            for kind in ("reverse","horizon","method","relax","tighten","drop","family"):
-                c=mutation(r,kind)
-                if c and c["id"] not in s["seen"] and len(s["mutations"])<MAX_MUTATIONS and not any(x["id"]==c["id"] for x in s["mutations"]):s["mutations"].append(c)
-        else:s["event_waiting"][rid]=r
+        if enough:
+            origin="development_failure" if failed else "development_positive"
+            count(s,"development_no_pass" if failed else "development_positive")
+            kinds=("reverse","horizon","method","relax","tighten","drop","family") if failed else ("horizon","relax","tighten","method","drop","mode","add")
+            for kind in kinds:
+                c=mutation(r,kind,origin)
+                if c and c["id"] not in s["seen"] and len(s["mutations"])<MAX_MUTATIONS and not any(x["id"]==c["id"] for x in s["mutations"]):
+                    s["mutations"].append(c)
+                    count(s,origin+"_variants_queued")
+        if not failed:s["event_waiting"][rid]=r
         evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
         receipts.append(evidence);s["recent"]=(s["recent"]+[evidence])[-24:];del s["event_active"][rid]
     for _ in range(BUDGET):
         if len(s["seen"])>=MAX_SEEN or len(s["event_active"])>=MAX_ACTIVE:break
-        if s["mutations"] and _==0:r=s["mutations"].pop(0)
+        # Preserve independent exploration and a failure-recovery lane.
+        # Positive development evidence can use up to three of six slots.
+        preferred="development_positive" if _<3 else "development_failure" if _==3 else None
+        index=next((i for i,c in enumerate(s["mutations"]) if c.get("origin")==preferred),None) if preferred else None
+        if index is not None:r=s["mutations"].pop(index)
         else:
             r=generated(s["cursor"]);s["cursor"]+=1
         if r["id"] in s["seen"]:continue
