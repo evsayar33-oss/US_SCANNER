@@ -57,6 +57,29 @@ class Discovery(unittest.TestCase):
         receipt=evaluate(state)
         self.assertEqual(receipt[0]["status"],"DEVELOPMENT_NO_PASS")
         self.assertTrue(any(v["recipe"].get("parent")==rid for v in s["event_active"].values()))
+    def test_positive_development_evolves_without_using_holdout(self):
+        state={};s=init(state);r=generated(2);rid=r["id"]
+        s["event_active"][rid]={"recipe":r,"created_cycle":0,"observations":40}
+        s["seen"][rid]=1;s["cycle"]=44
+        state["fundamental_shock_outcomes"]={"fundamental:discovery:"+rid:{str(r["horizon"]):{
+            "development":{"paired":40,"days":{str(i):1 for i in range(20)},"issuers":{str(i):1 for i in range(8)},
+                "paired_up":30,"paired_down":30,"peer_up":10,"peer_down":10},
+            "issuer_holdout":{"paired":40,"paired_up":0,"paired_down":0}}}}
+        receipt=evaluate(state)
+        self.assertEqual(receipt[0]["development_results"]["status"],"POSITIVE_EXPLORATORY")
+        self.assertIn(rid,s["event_waiting"])
+        children=[v["recipe"] for v in s["event_active"].values() if v["recipe"].get("parent")==rid]
+        self.assertEqual(len(children),3)
+        self.assertTrue(all(c["origin"]=="development_positive" and c["lane"]=="event" for c in children))
+        self.assertEqual(s["cursor"],3)
+        self.assertEqual(len({c["id"] for c in children}),3)
+    def test_sparse_evidence_does_not_evolve(self):
+        state={};s=init(state);r=generated(2);rid=r["id"]
+        s["event_active"][rid]={"recipe":r,"created_cycle":0,"observations":1}
+        s["seen"][rid]=1;s["cycle"]=44
+        evaluate(state)
+        self.assertFalse(s["mutations"])
+        self.assertFalse(any(v["recipe"].get("parent")==rid for v in s["event_active"].values()))
     def test_not_fundamental_event_rejected(self):
         now="2026-12-10T12:00:00+00:00"
         e={"id":"x","symbol":"ABC","family":"technical","tier":"news_lead","published_at":now,"first_seen":now}
