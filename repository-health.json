@@ -1,6 +1,6 @@
 {
   "repository": "evsayar33-oss/US_SCANNER",
-  "observed_at": "2026-12-13T20:20:14.086485+00:00",
+  "observed_at": "2026-12-13T20:35:54.725468+00:00",
   "metrics": {
     "repository_bytes": 4585472,
     "cache_bytes": 0,
@@ -8,11 +8,11 @@
     "artifact_count": 10,
     "release_count": 1,
     "release_asset_bytes": 358173,
-    "fsi_state_bytes": 7993785,
-    "fsi_transport_bytes": 7993785,
-    "fsi_receipt_bytes": 5137344,
-    "fsi_receipt_count": 35,
-    "fsi_latest_bytes": 73912,
+    "fsi_state_bytes": 8383026,
+    "fsi_transport_bytes": 8383026,
+    "fsi_receipt_bytes": 5336949,
+    "fsi_receipt_count": 36,
+    "fsi_latest_bytes": 74222,
     "fsi_max_receipt_bytes": 277077,
     "recovery_store_largest_tree_bytes": 1372202,
     "recovery_store_max_file_bytes": 89118
@@ -62,7 +62,7 @@
     "eligible_count": 0
   },
   "fsi_checkpoint": {
-    "commit": "ea55c60ac679d37a635c093444cda78cd9c800ca",
+    "commit": "d860cbfd5fc3585de21179c457dc54abbc564fdc",
     "format": "manifest"
   },
   "operational_warning_budgets": {
@@ -231,6 +231,16 @@
           "compressed_bytes": 0
         },
         "sha256": "0c069ed3b201143618641865b815efc8b63301cfccd4b1768a1a1eb4c3461fe3"
+      },
+      "99cc308a6ceb4fb7d20d2aac0b1b96a288cd7ec9": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "353fb1d4600abbd38f8b7a1aa8d415b506b021009c4da8660e9a46e4904649c4"
       },
       "0afd88a3e1936e59ca5a60c75c3b719c7cf3d100": {
         "rows": [],
@@ -452,7 +462,7 @@
         },
         "sha256": "326aec4ce009c5e6d0b0c45499b13af2cd0174baa489a7eb8348c12a1ed94b51"
       },
-      "ea55c60ac679d37a635c093444cda78cd9c800ca": {
+      "d860cbfd5fc3585de21179c457dc54abbc564fdc": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -460,7 +470,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "f075e7f52f494b9bfbcb958da6fd42ec420a9aaef3d3c9d632938321fb181121"
+        "sha256": "d765bb8c745f5b22cc7fa225305c113b343eaed573a6eb62216dae6ed6d3cf93"
       },
       "6d6e150514144087238cf3646c49065d11dd781c": {
         "rows": [],
@@ -472,7 +482,7 @@
         },
         "sha256": "913b5de848aa1647e48d7feceed03199d73566867055d94c006bfd786ae07dce"
       },
-      "07385f8cec19eea32a707458d972d51129e2db9c": {
+      "5f48de16884e14728b7519922885ee2c3b4af80d": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -480,7 +490,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "e9e0599790ad6fa3759a628655d91158941881353a5cdf479ddbb42cc838e414"
+        "sha256": "205f310a10368da3ab01ca095895310969d2ee63b87fbab195b5f204c75a82d7"
       },
       "5ee4cd8bef900c4c9275e8f9fce9ef7e8a62fdd1": {
         "rows": [],
@@ -492,7 +502,7 @@
         },
         "sha256": "2a8236a2d2396596d9f00e1eb1afa126286d09cf9e7d16a6b90b9218abf0c771"
       },
-      "7e6b0e8c7085845019bc86e4a76382a733d6f4f9": {
+      "1f0f4921c8fa558bd1356bf1689f90fcf41e8dbc": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -500,7 +510,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "7cad8afca4a1396f77c4b4627578c6127007bf200cd0f524a636ceb9201d62af"
+        "sha256": "60fbcba2d6f11b53c01ccc6e1e22b1e482e84fa31ae0f6ab1d9faf356d2ae962"
       },
       "075bf73bf31c11e9933f2587a956910c3157ac6d": {
         "rows": [],
@@ -515,10 +525,10 @@
     }
   },
   "branch_tree_scan": {
-    "fetched": 5,
-    "reused": 38,
+    "fetched": 4,
+    "reused": 40,
     "incomplete": 0,
-    "cached_heads": 43
+    "cached_heads": 44
   },
   "recovery_tree_capacity": {
     "status": "MEASURED",
@@ -537,6 +547,15 @@
     "basis": "largest current branch tree, not sum of copies or Git history"
   },
   "large_files": [],
+  "native_evidence_health": {
+    "schema": 1,
+    "status": "UNVERIFIED",
+    "reason": "ValueError",
+    "unverified_streak": 1,
+    "last_verified": null,
+    "research_effectiveness_verified": false,
+    "trade_authorized": false
+  },
   "capacity_history": {
     "schema": 1,
     "release_inventory_version": 1,
@@ -566,15 +585,15 @@
         }
       },
       {
-        "observed_at": "2026-12-13T20:20:14.086485+00:00",
+        "observed_at": "2026-12-13T20:35:54.725468+00:00",
         "metrics": {
           "repository_bytes": 4585472,
           "cache_bytes": 0,
           "artifact_bytes": 702275,
           "release_asset_bytes": 358173,
-          "fsi_state_bytes": 7993785,
-          "fsi_receipt_bytes": 5137344,
-          "fsi_latest_bytes": 73912,
+          "fsi_state_bytes": 8383026,
+          "fsi_receipt_bytes": 5336949,
+          "fsi_latest_bytes": 74222,
           "fsi_max_receipt_bytes": 277077,
           "recovery_store_largest_tree_bytes": 1372202,
           "recovery_store_max_file_bytes": 89118
@@ -599,7 +618,7 @@
       "fsi_latest_bytes": {
         "samples": 3,
         "intervals": 2,
-        "current_bytes": 73912,
+        "current_bytes": 74222,
         "warning_budget_bytes": 24000000,
         "basis": "INSUFFICIENT_HISTORY"
       },
@@ -613,14 +632,14 @@
       "fsi_receipt_bytes": {
         "samples": 3,
         "intervals": 2,
-        "current_bytes": 5137344,
+        "current_bytes": 5336949,
         "warning_budget_bytes": 419430400,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "fsi_state_bytes": {
         "samples": 3,
         "intervals": 2,
-        "current_bytes": 7993785,
+        "current_bytes": 8383026,
         "warning_budget_bytes": 100663296,
         "basis": "INSUFFICIENT_HISTORY"
       },
@@ -653,6 +672,20 @@
         "basis": "INSUFFICIENT_HISTORY"
       }
     }
+  },
+  "preventive_capacity": {
+    "schema": 1,
+    "scenario_only": true,
+    "forecast_horizons_days": [
+      7,
+      30,
+      90,
+      365,
+      1095,
+      1825
+    ],
+    "account_quota_verified": false,
+    "items": {}
   },
   "default_branch_commit_age_days": 0,
   "status": "ok"
