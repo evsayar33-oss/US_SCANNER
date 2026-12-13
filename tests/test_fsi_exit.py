@@ -47,6 +47,22 @@ class ExitResearch(unittest.TestCase):
                                        value["net_bps_by_cost"]["70"]/value["mean_sessions"],places=1)
         self.assertFalse(settle(state,{"A":r},m,ds,ds[81]))
         self.assertEqual(overview(state)["measured_direction_windows"],2)
+    def test_new_recovery_exit_uses_next_open_and_frozen_catalog(self):
+        from fsi_exit import CHALLENGER_IDS, LEGACY_POLICY_IDS, register as lock
+        ds,r,m=path();days=ds[61:81]
+        r[days[0]]=(100.,101.,96.,97.,1000.)
+        r[days[1]]=(97.,103.,96.,102.,1000.)
+        r[days[2]]=(99.,101.,98.,100.,1000.)
+        a=simulate({"kind":"recovery","adverse":200},r,m,days,1)
+        self.assertEqual(a["exit"],days[2])
+        self.assertEqual(a["reason"],"RECOVERY")
+        self.assertAlmostEqual(a["gross_bps"],-100)
+        self.assertEqual(len(LEGACY_POLICY_IDS),17)
+        self.assertEqual(len(CHALLENGER_IDS),4)
+        old={"fundamental_scope":True,"low_liquidity":True}
+        lock(old)
+        self.assertEqual(len(old["exit_research"]["policies"]),21)
+
     def test_missing_does_not_assume_fill(self):
         ds,r,m=path();days=ds[61:81];del r[days[1]]
         self.assertIsNone(simulate({"kind":"time","h":1},r,m,days,1))
