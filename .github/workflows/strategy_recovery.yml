@@ -1,0 +1,61 @@
+name: Historical fundamental exit recovery
+on:
+  push:
+    branches: ['fix/strategy-recovery-*', main]
+    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','.github/workflows/strategy_recovery.yml']
+  pull_request:
+    paths: ['fsi_recovery.py','tests/test_fsi_recovery.py','.github/workflows/strategy_recovery.yml']
+  schedule:
+    - cron: '23 4 * * 3'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fsi-recovery-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_fsi_recovery.py -v
+      - name: Read immutable original receipts
+        if: github.event_name != 'pull_request'
+        run: |
+          git fetch --no-tags origin refs/heads/fsi-state
+          git worktree add --detach "$RUNNER_TEMP/original" FETCH_HEAD
+          if git ls-remote --exit-code origin refs/heads/strategy-recovery-state > /tmp/recovery-ref; then
+            git fetch --no-tags origin refs/heads/strategy-recovery-state
+            git worktree add --detach "$RUNNER_TEMP/recovery" FETCH_HEAD
+          else
+            rc=$?
+            test "$rc" = 2
+            git worktree add --detach "$RUNNER_TEMP/recovery" HEAD
+          fi
+      - name: Bounded real data replay
+        if: github.event_name != 'pull_request'
+        run: python fsi_recovery.py --receipts "$RUNNER_TEMP/original/receipts" --state "$RUNNER_TEMP/recovery/recovery-evidence" --output recovery-results.json
+      - name: Preserve receipts only on isolated branch
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          cd "$RUNNER_TEMP/recovery"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add recovery-evidence
+          if ! git diff --cached --quiet; then
+            git commit -m "Preserve archival recovery receipts"
+            git push origin HEAD:refs/heads/strategy-recovery-state
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strategy-recovery
+          retention-days: 30
+          path: recovery-results.json
