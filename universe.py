@@ -36,6 +36,13 @@ def refresh(state,now,loader=download):
         # preserve the original fixed cohort ring for backfill, keep changes separately
         prior=set(old); cur=set(combined)
         state["universe_changes"]={"added":sorted(cur-prior),"removed":sorted(prior-cur),"observed_date":today}
+        from universe_observations import record
+        try:
+            state["exchange_directory_observation_status"]=record(
+                state.setdefault("exchange_directory_observations",{}),today,
+                [s+":"+v["exchange"] for s,v in combined.items()])
+        except ValueError:
+            state["exchange_directory_observation_status"]="OBSERVATION_REJECTED"
         state["universe"]=combined;state["universe_date"]=today
         return combined,"DIRECTORY_READY"
     except Exception:

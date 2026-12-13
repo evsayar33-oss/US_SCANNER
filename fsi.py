@@ -387,6 +387,9 @@ def main():
                    "universe_status":universe_status,"current_directory_symbols":len(members),
                    "directory_exchanges":dict(Counter(x["exchange"] for x in members.values())),
                    "current_membership_only_not_point_in_time":True,"issuer_identity_policy":"FROZEN_CIK_OR_NAME_PROXY"})
+    from universe_observations import health
+    report["directory_observations"]={k:{**health(state.get(k+"_directory_observations",{})),
+        "status":state.get(k+"_directory_observation_status","NOT_OBSERVED")} for k in ("sec","exchange")}
     persist(sp,state);persist(out/"latest.json",report);persist(out/"receipt.json",receipt)
     print(json.dumps({k:v for k,v in report.items() if k not in ("historical_results","forward_results","matched_control_results","archival_event_results","historical_catalog","shocks")},indent=2))
 

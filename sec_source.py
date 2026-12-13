@@ -131,7 +131,15 @@ def collect(sec,state,members,targets,now,priority_pool=None):
     until=state.get("sec_core_cooldown_until")
     if until and clock(until)>now:return events,0,"SEC_CORE_COOLDOWN",errors,index_status
     if state.get("sec_map_date")!=today:
-        try:state["sec_map"]=sec.mapping();state["sec_map_date"]=today
+        try:
+            state["sec_map"]=sec.mapping();state["sec_map_date"]=today
+            from universe_observations import record
+            try:
+                state["sec_directory_observation_status"]=record(
+                    state.setdefault("sec_directory_observations",{}),today,
+                    [str(s)+":"+str(cik) for s,cik in state["sec_map"].items()],retain=True)
+            except ValueError:
+                state["sec_directory_observation_status"]="OBSERVATION_REJECTED"
         except Exception as exc:errors["mapping_"+error_code(exc)]+=1
     mapping=state.get("sec_map",{})
     queue=state.setdefault("sec_queue",{});days=state.setdefault("sec_index_days",{})
