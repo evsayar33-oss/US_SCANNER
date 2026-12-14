@@ -82,4 +82,48 @@ class PeerTests(unittest.TestCase):
         s["event_active"][r["id"]]["transfer"]={}
         self.assertFalse(d.observed_peer_designs(s))
 
+
+    def test_peer_feedback_retains_lineage_and_requires_mature_local_development(self):
+        r=d.generated(123)
+        candidates,_=p.collect("bist_scanner",NOW,lambda _:fixture(r,"POSITIVE_EXPLORATORY"))
+        state={};d.evaluate(state,peer_candidates=candidates);s=state["discovery"]
+        self.assertIn(r["id"],s["peer_lineage"])
+        s["cycle"]=46
+        h=str(r["horizon"])
+        state["fundamental_shock_outcomes"]={"fundamental:discovery:"+r["id"]:{h:{
+            "development":{"paired":40,"days":{str(i):1 for i in range(20)},"issuers":{str(i):1 for i in range(8)},
+                "paired_up":30,"paired_down":30,"peer_up":10,"peer_down":10}}}}
+        d.evaluate(state)
+        out=d.peer_feedback_frontier(s)
+        self.assertEqual(len(out),1)
+        self.assertEqual(out[0]["source_rule"],r["id"])
+        self.assertTrue(s["peer_lineage"][r["id"]]["direct"])
+        self.assertTrue(any(v["recipe"].get("parent")==r["id"] and rid in s["peer_lineage"]
+                            for rid,v in s["event_active"].items()))
+        self.assertFalse(any(v["recipe"].get("parent")==r["id"] for v in d.observed_peer_designs(s)))
+        d.evaluate(state)
+        self.assertEqual(len(s["peer_feedback"]),1)
+
+    def test_feedback_never_admits_unknown_original_or_copies_peer_outcomes(self):
+        original=d.generated(123)
+        child=d.mutation(original,"horizon","peer_development")
+        doc=fixture(original);report=json.loads(base64.b64decode(doc["content"]))
+        report["discovery"]["recent"]=[]
+        report["discovery"]["peer_feedback_frontier"]=[{"recipe":child,"source_rule":original["id"],"source_peer":"US_SCANNER",
+            "development_results":{"status":"NO_PASS","paired_windows":40,"distinct_days":20,
+            "distinct_issuers":8,"shock_rate_uplift":-.1},"research_only":True,"trade_authorized":False}]
+        raw=json.dumps(report).encode()
+        doc.update(size=len(raw),sha=hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest(),
+                   content=base64.b64encode(raw).decode())
+        candidates,status=p.collect("bist_scanner",NOW,lambda _:doc)
+        self.assertEqual(status["feedback_challengers"],1)
+        self.assertNotIn("development_results",candidates[0])
+        state={};d.evaluate(state,peer_candidates=candidates);s=state["discovery"]
+        self.assertEqual(s["peer_learning"]["admitted"],0)
+        s["seen"][original["id"]]=1
+        d.evaluate(state,peer_candidates=candidates)
+        self.assertEqual(s["peer_learning"]["admitted"],1)
+        self.assertNotIn("fundamental_shock_outcomes",state)
+        self.assertEqual(s["event_active"][candidates[0]["recipe"]["id"]]["observations"],0)
+
 if __name__=="__main__":unittest.main()

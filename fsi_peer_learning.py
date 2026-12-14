@@ -74,7 +74,7 @@ def collect(peer,now,reader=read):
                     or type(uplift) not in (int,float) or not math.isfinite(uplift)
                     or (verdict=="NO_PASS")!=(uplift<=0)):continue
             r=safe_recipe(row.get("recipe"))
-            if not r or row.get("recipe",{}).get("origin")=="peer_development":continue
+            if not r or row.get("peer_lineage") or "transfer" in row or row.get("recipe",{}).get("origin")=="peer_development":continue
             source_id=r["id"]
             if verdict=="NO_PASS":
                 r=d.mutation(r,"reverse","peer_development")
@@ -111,7 +111,35 @@ def collect(peer,now,reader=read):
                     "observed_at":observed.isoformat(),"source_rule":source_id,
                     "transform":"observed_design_"+kind,"source_outcome_evaluated":False,
                     "source_observed_matches":n,"research_only":True,"trade_authorized":False}})
+        observed_count=len(candidates)-matured_count
+        feedback=study.get("peer_feedback_frontier",[])
+        if not isinstance(feedback,list) or len(feedback)>12:raise ValueError("peer feedback bound")
+        feedback_count=0
+        local_peer=next(k for k in PEERS if k!=peer)
+        for row in feedback:
+            if not isinstance(row,dict) or row.get("source_peer")!=local_peer or row.get("research_only") is not True or row.get("trade_authorized") is not False:continue
+            source_rule=row.get("source_rule")
+            if not isinstance(source_rule,str) or not re.fullmatch(r"[a-f0-9]{24}",source_rule):continue
+            results=row.get("development_results",{})
+            if not isinstance(results,dict):continue
+            verdict=results.get("status");uplift=results.get("shock_rate_uplift")
+            if (verdict not in ("NO_PASS","POSITIVE_EXPLORATORY") or type(uplift) not in (int,float)
+                    or not math.isfinite(uplift) or (verdict=="NO_PASS")!=(uplift<=0)
+                    or any(type(results.get(k)) is not int or results[k]<v for k,v in
+                           (("paired_windows",30),("distinct_days",20),("distinct_issuers",8)))):continue
+            r=safe_recipe(row.get("recipe"))
+            if not r:continue
+            # One further local test family, never import a return or overwrite
+            # the original trial. Descendants cannot echo feedback indefinitely.
+            kind="reverse" if verdict=="NO_PASS" else "horizon"
+            child=d.mutation(r,kind,"peer_development")
+            if not child or child["id"] in existing:continue
+            existing.add(child["id"]);feedback_count+=1
+            candidates.append({"recipe":child,"proof":{"peer":peer,"blob_sha":pin,
+                "observed_at":observed.isoformat(),"source_rule":source_rule,"source_feedback_rule":r["id"],
+                "transform":"feedback_"+kind,"source_outcome_evaluated":True,"research_only":True,"trade_authorized":False}})
         return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"observed_at":observed.isoformat(),
-                           "eligible_recent":matured_count,"observed_design_challengers":len(candidates)-matured_count}
+                           "eligible_recent":matured_count,"observed_design_challengers":observed_count,
+                           "feedback_challengers":feedback_count}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
         return [],{**status,"reason":type(exc).__name__}

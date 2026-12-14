@@ -139,8 +139,37 @@ def admission_plan(s):
     return ["development_positive"]*p+["development_failure"]*f+[None]*(BUDGET-p-f)
 
 
+def restore_peer_lineage(s):
+    """Preserve provenance over rotation and descendants, including old states."""
+    lineage=s.setdefault("peer_lineage",{})
+    rows=list(s["event_active"].values())+s["recent"]
+    for row in rows:
+        r=row.get("recipe",{})
+        if "transfer" in row and r.get("id") and r["id"] not in lineage:
+            lineage[r["id"]]={"proof":row["transfer"],"direct":r.get("origin")=="peer_development"}
+    recipes=[row.get("recipe",{}) for row in rows]+list(s["event_waiting"].values())+s["mutations"]
+    for _ in range(len(recipes)+1):
+        changed=False
+        for r in recipes:
+            rid=r.get("id")
+            if not rid or rid in lineage:continue
+            parent=lineage.get(r.get("parent"))
+            if parent or r.get("origin")=="peer_development":
+                lineage[rid]={"proof":parent.get("proof",{}) if parent else {},"direct":False}
+                changed=True
+        if not changed:break
+    return lineage
+
+def peer_feedback_frontier(s,limit=12):
+    """Only locally matured direct transfers; keep full compact state receipts."""
+    rows=[v for _,v in sorted(s.get("peer_feedback",{}).items())]
+    if not rows:return []
+    start=(s["cycle"]*limit)%len(rows)
+    return (rows[start:]+rows[:start])[:limit]
+
 def evaluate(state,*unused,peer_candidates=()):
     s=init(state);s["cycle"]+=1;receipts=[]
+    lineage=restore_peer_lineage(s)
     refill_mutations(s)
     # Keep active candidates through 45 research cycles, then rotate without
     # losing any observed outcome. A failure may create alternatives; sparse
@@ -155,7 +184,8 @@ def evaluate(state,*unused,peer_candidates=()):
         enough=n>=30 and len(group.get("days",{}))>=20 and len(group.get("issuers",{}))>=8
         uplift=(group.get("paired_"+side,0)-group.get("peer_"+side,0.))/n if n else None
         failed=enough and uplift<=0
-        results={"paired_windows":n,"shock_rate_uplift":uplift,"status":"NO_PASS" if failed else "POSITIVE_EXPLORATORY" if enough else "INSUFFICIENT"}
+        results={"paired_windows":n,"distinct_days":len(group.get("days",{})),"distinct_issuers":len(group.get("issuers",{})),
+                 "shock_rate_uplift":uplift,"status":"NO_PASS" if failed else "POSITIVE_EXPLORATORY" if enough else "INSUFFICIENT"}
         status="DEVELOPMENT_NO_PASS" if failed else "WAITING_OR_INDEPENDENT_EVIDENCE"
         if enough:
             origin="development_failure" if failed else "development_positive"
@@ -167,7 +197,20 @@ def evaluate(state,*unused,peer_candidates=()):
             refill_mutations(s)
         if not failed:s["event_waiting"][rid]=r
         evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
-        if "transfer" in v:evidence["transfer"]=v["transfer"]
+        origin_trace=lineage.get(rid)
+        if origin_trace:
+            evidence["peer_lineage"]=True
+            proof=origin_trace["proof"]
+            if proof:evidence["transfer"]=proof
+            if (enough and origin_trace["direct"] and proof.get("source_rule") and proof.get("peer")
+                    and not str(proof.get("transform","")).startswith("feedback_")):
+                # Freeze first mature local development feedback. Do not copy
+                # local results back as if they were observations on the source market.
+                feedback=s.setdefault("peer_feedback",{})
+                if rid not in feedback:
+                    feedback[rid]={"recipe":r,"source_rule":proof["source_rule"],"source_peer":proof["peer"],
+                        "development_results":results,"research_only":True,"trade_authorized":False}
+                    count(s,"peer_feedback_recorded")
         receipts.append(evidence);s["recent"]=(s["recent"]+[evidence])[-24:];del s["event_active"][rid]
     # Keep local discovery/mutation budget and reserve at least two grammar slots.
     # A peer design consumes one otherwise independent slot, never a settlement.
@@ -178,6 +221,9 @@ def evaluate(state,*unused,peer_candidates=()):
     deferred=0
     for item in peer_candidates:
         rid=item["recipe"]["id"]
+        proof=item.get("proof",{})
+        if str(proof.get("transform","")).startswith("feedback_") and proof.get("source_rule") not in s["seen"]:
+            continue # cannot respond to a design never registered locally
         if rid in s["seen"] or rid in queued or rid in pending:continue
         if len(pending)>=128:deferred+=1;continue
         pending[rid]=item
@@ -208,14 +254,19 @@ def evaluate(state,*unused,peer_candidates=()):
         s["last_admission_plan"]["admitted"]+=1
         evidence={"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r}
         if transfer is not None:
+            lineage[r["id"]]={"proof":transfer,"direct":True}
             s["event_active"][r["id"]]["transfer"]=transfer
             evidence["transfer"]=transfer
             s["peer_learning"]["admitted"]+=1
             count(s,"peer_design_admitted")
+        elif r.get("parent") in lineage:
+            lineage[r["id"]]={"proof":lineage[r["parent"]]["proof"],"direct":False}
+            evidence["peer_lineage"]=True
         count(s,"event_generated");receipts.append(evidence)
     s["peer_learning"]["pending"]=len(pending)
     if s["event_waiting"] and len(s["event_active"])<MAX_ACTIVE and s["cycle"]%3==0:
         rid=next(iter(s["event_waiting"]));r=s["event_waiting"].pop(rid);s["event_active"][rid]={"recipe":r,"created_cycle":s["cycle"],"observations":0};count(s,"waiting_reopened")
+        if lineage.get(rid,{}).get("proof"):s["event_active"][rid]["transfer"]=lineage[rid]["proof"]
     return receipts
 
 def event_values(e,f,snapshot,all_events):
@@ -270,11 +321,12 @@ def observed_peer_designs(s,limit=12):
     Never re-export a received design or its derived peer mutation.
     """
     eligible=[]
+    lineage=restore_peer_lineage(s)
     for rid,v in sorted(s["event_active"].items()):
         r=v.get("recipe",{})
         n=v.get("observations",0)
         if (type(n) is int and n>0 and r.get("lane")=="event" and
-                "transfer" not in v and r.get("origin")!="peer_development"):
+                rid not in lineage and "transfer" not in v and r.get("origin")!="peer_development"):
             eligible.append({"recipe":r,"observed_matches":n,
                              "status":"OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED",
                              "research_only":True,"trade_authorized":False})
@@ -294,4 +346,5 @@ def overview(state):
         "mutation_queue":len(s["mutations"]),"deferred_mutation_parents":len(s.get("deferred_mutations",{})),
         "research_allocation":s.get("last_admission_plan"),"peer_learning":s.get("peer_learning"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
         "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],
-        "observed_peer_designs":observed_peer_designs(s),"trade_authorized":False}
+        "observed_peer_designs":observed_peer_designs(s),"peer_feedback_frontier":peer_feedback_frontier(s),
+        "peer_feedback_total":len(s.get("peer_feedback",{})),"peer_lineage_total":len(s.get("peer_lineage",{})),"trade_authorized":False}
