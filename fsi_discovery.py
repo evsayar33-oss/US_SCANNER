@@ -141,6 +141,10 @@ def admission_plan(s):
 
 def evaluate(state,*unused,peer_candidates=()):
     s=init(state);s["cycle"]+=1;receipts=[]
+    lineage=s.setdefault("peer_lineage",{})
+    # Preserve old accepted peer roots when upgrading existing checkpoints.
+    for rid,v in s["event_active"].items():
+        if isinstance(v.get("transfer"),dict):lineage.setdefault(rid,v["transfer"])
     refill_mutations(s)
     # Keep active candidates through 45 research cycles, then rotate without
     # losing any observed outcome. A failure may create alternatives; sparse
@@ -167,7 +171,7 @@ def evaluate(state,*unused,peer_candidates=()):
             refill_mutations(s)
         if not failed:s["event_waiting"][rid]=r
         evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
-        if "transfer" in v:evidence["transfer"]=v["transfer"]
+        if rid in lineage:evidence["transfer"]=lineage[rid]
         receipts.append(evidence);s["recent"]=(s["recent"]+[evidence])[-24:];del s["event_active"][rid]
     # Keep local discovery/mutation budget and reserve at least two grammar slots.
     # A peer design consumes one otherwise independent slot, never a settlement.
@@ -208,14 +212,18 @@ def evaluate(state,*unused,peer_candidates=()):
         s["last_admission_plan"]["admitted"]+=1
         evidence={"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r}
         if transfer is not None:
-            s["event_active"][r["id"]]["transfer"]=transfer
+            lineage.setdefault(r["id"],transfer)
+            s["event_active"][r["id"]]["transfer"]=lineage[r["id"]]
             evidence["transfer"]=transfer
             s["peer_learning"]["admitted"]+=1
             count(s,"peer_design_admitted")
         count(s,"event_generated");receipts.append(evidence)
     s["peer_learning"]["pending"]=len(pending)
     if s["event_waiting"] and len(s["event_active"])<MAX_ACTIVE and s["cycle"]%3==0:
-        rid=next(iter(s["event_waiting"]));r=s["event_waiting"].pop(rid);s["event_active"][rid]={"recipe":r,"created_cycle":s["cycle"],"observations":0};count(s,"waiting_reopened")
+        rid=next(iter(s["event_waiting"]));r=s["event_waiting"].pop(rid)
+        s["event_active"][rid]={"recipe":r,"created_cycle":s["cycle"],"observations":0}
+        if rid in lineage:s["event_active"][rid]["transfer"]=lineage[rid]
+        count(s,"waiting_reopened")
     return receipts
 
 def event_values(e,f,snapshot,all_events):
@@ -274,7 +282,7 @@ def observed_peer_designs(s,limit=12):
         r=v.get("recipe",{})
         n=v.get("observations",0)
         if (type(n) is int and n>0 and r.get("lane")=="event" and
-                "transfer" not in v and r.get("origin")!="peer_development"):
+                "transfer" not in v and rid not in s.get("peer_lineage",{}) and r.get("origin")!="peer_development"):
             eligible.append({"recipe":r,"observed_matches":n,
                              "status":"OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED",
                              "research_only":True,"trade_authorized":False})

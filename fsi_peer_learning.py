@@ -39,23 +39,36 @@ def safe_recipe(r):
     if r.get("id")!=d.recipe_id(r):return None
     return {k:v for k,v in r.items() if k not in ("parent","origin")}
 
+def verified_blob(doc,path,limit=MAX_BYTES):
+    size=doc["size"];pin=doc["sha"]
+    if (type(size) is not int or not 0<size<=limit or not isinstance(pin,str)
+            or not re.fullmatch(r"[a-f0-9]{40}",pin) or doc.get("path")!=path
+            or doc.get("encoding")!="base64"):raise ValueError("peer locator")
+    encoded="".join(doc["content"].split())
+    if len(encoded)>4*((limit+2)//3):raise ValueError("peer capacity")
+    raw=base64.b64decode(encoded,validate=True)
+    if len(raw)!=size or hashlib.sha1(f"blob {size}\0".encode()+raw).hexdigest()!=pin:
+        raise ValueError("peer blob mismatch")
+    return raw,pin
+
 def collect(peer,now,reader=read):
     if peer not in PEERS:raise ValueError("unknown peer")
     status={"peer":peer,"status":"UNAVAILABLE","research_only":True,"trade_authorized":False}
     try:
-        doc=reader("https://api.github.com/repos/evsayar33-oss/"+peer+"/contents/latest.json?ref=fsi-state")
-        size=doc["size"];pin=doc["sha"]
-        if (type(size) is not int or not 0<size<=MAX_BYTES or not isinstance(pin,str)
-                or not re.fullmatch(r"[a-f0-9]{40}",pin) or doc.get("path")!="latest.json"
-                or doc.get("encoding")!="base64"):raise ValueError("peer locator")
-        encoded="".join(doc["content"].split())
-        if len(encoded)>4*((MAX_BYTES+2)//3):raise ValueError("peer capacity")
-        raw=base64.b64decode(encoded,validate=True)
-        if len(raw)!=size or hashlib.sha1(f"blob {size}\0".encode()+raw).hexdigest()!=pin:
-            raise ValueError("peer blob mismatch")
+        base="https://api.github.com/repos/evsayar33-oss/"+peer
+        commit=reader(base+"/git/ref/heads/fsi-state")["object"]["sha"]
+        if not isinstance(commit,str) or not re.fullmatch(r"[a-f0-9]{40}",commit):
+            raise ValueError("peer state commit")
+        raw,pin=verified_blob(reader(base+"/contents/latest.json?ref="+commit),"latest.json")
+        cpraw,cp_pin=verified_blob(reader(base+"/contents/checkpoint.json?ref="+commit),"checkpoint.json")
+        checkpoint=json.loads(cpraw)
+        summary_sha=hashlib.sha256(raw).hexdigest()
+        if (checkpoint.get("schema")!="fsi.checkpoint.v1"
+                or checkpoint.get("latest")!={"bytes":len(raw),"sha256":summary_sha}):
+            raise ValueError("peer checkpoint summary mismatch")
         report=json.loads(raw);study=report["discovery"]
         observed=datetime.fromisoformat(report["asof"].replace("Z","+00:00"))
-        if (report.get("schema")!=PEERS[peer] or report.get("research_only") is not True
+        if (report.get("schema")!=PEERS[peer] or report.get("research_scope")!="FUNDAMENTAL_ONLY" or report.get("research_only") is not True
                 or report.get("trade_authorized") is not False or observed.tzinfo is None
                 or not timedelta(0)<=now-observed<=timedelta(days=7)
                 or study.get("version")!=d.VERSION or study.get("research_scope")!="FUNDAMENTAL_ONLY"
@@ -74,13 +87,13 @@ def collect(peer,now,reader=read):
                     or type(uplift) not in (int,float) or not math.isfinite(uplift)
                     or (verdict=="NO_PASS")!=(uplift<=0)):continue
             r=safe_recipe(row.get("recipe"))
-            if not r or row.get("recipe",{}).get("origin")=="peer_development":continue
+            if not r or "transfer" in row or row.get("recipe",{}).get("origin")=="peer_development":continue
             source_id=r["id"]
             if verdict=="NO_PASS":
                 r=d.mutation(r,"reverse","peer_development")
             else:r={**r,"origin":"peer_development"}
             if not r:continue
-            candidates.append({"recipe":r,"proof":{"peer":peer,"blob_sha":pin,"observed_at":observed.isoformat(),
+            candidates.append({"recipe":r,"proof":{"peer":peer,"blob_sha":pin,"state_commit":commit,"summary_sha256":summary_sha,"checkpoint_blob_sha":cp_pin,"observed_at":observed.isoformat(),
                 "source_rule":source_id,"transform":"reverse_failure" if verdict=="NO_PASS" else "retest_positive",
                 "research_only":True,"trade_authorized":False}})
         # Outcome-qualified transfers retain priority. Observed active rules
@@ -111,7 +124,7 @@ def collect(peer,now,reader=read):
                     "observed_at":observed.isoformat(),"source_rule":source_id,
                     "transform":"observed_design_"+kind,"source_outcome_evaluated":False,
                     "source_observed_matches":n,"research_only":True,"trade_authorized":False}})
-        return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"observed_at":observed.isoformat(),
+        return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"state_commit":commit,"summary_sha256":summary_sha,"checkpoint_blob_sha":cp_pin,"observed_at":observed.isoformat(),
                            "eligible_recent":matured_count,"observed_design_challengers":len(candidates)-matured_count}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
         return [],{**status,"reason":type(exc).__name__}
