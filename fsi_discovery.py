@@ -263,6 +263,26 @@ def attach_event(state,e,f,p,events,today,snapshot_override=None):
         p["horizons"]=sorted(set(p["horizons"])|{r["horizon"] for r in matches})
     return matches
 
+def observed_peer_designs(s,limit=12):
+    """Bounded fair frontier of observed native designs, not settled alpha.
+
+    Rotate the stable list by cycle to avoid exporting only frequent matches.
+    Never re-export a received design or its derived peer mutation.
+    """
+    eligible=[]
+    for rid,v in sorted(s["event_active"].items()):
+        r=v.get("recipe",{})
+        n=v.get("observations",0)
+        if (type(n) is int and n>0 and r.get("lane")=="event" and
+                "transfer" not in v and r.get("origin")!="peer_development"):
+            eligible.append({"recipe":r,"observed_matches":n,
+                             "status":"OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED",
+                             "research_only":True,"trade_authorized":False})
+    if not eligible:return []
+    start=(s["cycle"]*limit)%len(eligible)
+    return (eligible[start:]+eligible[:start])[:limit]
+
+
 def overview(state):
     s=init(state)
     # A resource cap or an unfinished/insufficient candidate is not exhaustion.
@@ -273,4 +293,5 @@ def overview(state):
         "active_price":0,"price_feature_count":0,"active_event":len(s["event_active"]),"forward_price":0,"event_waiting":len(s["event_waiting"]),
         "mutation_queue":len(s["mutations"]),"deferred_mutation_parents":len(s.get("deferred_mutations",{})),
         "research_allocation":s.get("last_admission_plan"),"peer_learning":s.get("peer_learning"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
-        "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],"trade_authorized":False}
+        "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],
+        "observed_peer_designs":observed_peer_designs(s),"trade_authorized":False}

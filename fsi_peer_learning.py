@@ -83,7 +83,35 @@ def collect(peer,now,reader=read):
             candidates.append({"recipe":r,"proof":{"peer":peer,"blob_sha":pin,"observed_at":observed.isoformat(),
                 "source_rule":source_id,"transform":"reverse_failure" if verdict=="NO_PASS" else "retest_positive",
                 "research_only":True,"trade_authorized":False}})
+        # Outcome-qualified transfers retain priority. Observed active rules
+        # can seed a separate design-only challenger without waiting 45 cycles.
+        # The local engine still starts at zero matches and collects its own
+        # outcomes; no positive/negative result is inferred from match counts.
+        matured_count=len(candidates)
+        frontier=study.get("observed_peer_designs",[])
+        if not isinstance(frontier,list) or len(frontier)>12:
+            raise ValueError("peer observed frontier bound")
+        existing={v["recipe"]["id"] for v in candidates}
+        for row in frontier:
+            if not isinstance(row,dict):continue
+            n=row.get("observed_matches")
+            if (row.get("status")!="OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED"
+                    or row.get("research_only") is not True or row.get("trade_authorized") is not False
+                    or type(n) is not int or n<=0):continue
+            r=safe_recipe(row.get("recipe"))
+            if not r or row["recipe"].get("origin")=="peer_development":continue
+            source_id=r["id"]
+            # Generate both local challenger forms, not an outcome-based reversal.
+            # The normal bounded local admission queue deduplicates all IDs.
+            for kind in ("horizon","add"):
+                child=d.mutation(r,kind,"peer_development")
+                if not child or child["id"] in existing:continue
+                existing.add(child["id"])
+                candidates.append({"recipe":child,"proof":{"peer":peer,"blob_sha":pin,
+                    "observed_at":observed.isoformat(),"source_rule":source_id,
+                    "transform":"observed_design_"+kind,"source_outcome_evaluated":False,
+                    "source_observed_matches":n,"research_only":True,"trade_authorized":False}})
         return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"observed_at":observed.isoformat(),
-                           "eligible_recent":len(candidates)}
+                           "eligible_recent":matured_count,"observed_design_challengers":len(candidates)-matured_count}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
         return [],{**status,"reason":type(exc).__name__}
