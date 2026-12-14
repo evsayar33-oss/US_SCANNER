@@ -9,7 +9,7 @@ NOW=datetime(2026,12,14,tzinfo=timezone.utc)
 def fixture(recipe,verdict="NO_PASS",stamp=NOW):
     report={"schema":"FSI_BIST_1","research_only":True,"trade_authorized":False,"asof":stamp.isoformat(),
             "discovery":{"version":d.VERSION,"research_scope":"FUNDAMENTAL_ONLY","trade_authorized":False,
-            "recent":[{"recipe":recipe,"development_results":{"status":verdict,"paired_windows":40,
+            "recent":[{"recipe":recipe,"development_results":{"status":verdict,"paired_windows":40,"distinct_days":20,"distinct_issuers":8,
             "shock_rate_uplift":-.1 if verdict=="NO_PASS" else .1}}]}}
     raw=json.dumps(report).encode()
     return {"size":len(raw),"path":"latest.json","encoding":"base64",
@@ -150,5 +150,24 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(status["commit_pin"],pin)
         checkpoint["latest"]["sha256"]="0"*64
         with self.assertRaises(ValueError):p.pinned_raw("bist_scanner",raw_reader=fetch,runner=runner)
+
+    def test_mature_transfer_requires_distinct_days_and_issuers(self):
+        r=d.generated(123);doc=fixture(r)
+        report=json.loads(base64.b64decode(doc["content"]))
+        report["discovery"]["recent"][0]["development_results"]["distinct_issuers"]=1
+        raw=json.dumps(report).encode()
+        doc.update(size=len(raw),sha=hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest(),
+                   content=base64.b64encode(raw).decode())
+        self.assertEqual(p.collect("bist_scanner",NOW,lambda _:doc)[0],[])
+
+    def test_feedback_cannot_return_to_a_peer_derived_origin(self):
+        original=d.generated(123)
+        child=d.mutation(original,"horizon","peer_development")
+        state={};s=d.init(state);s["seen"][original["id"]]=1
+        s["peer_lineage"]={original["id"]:{"direct":True,"proof":{}}}
+        candidate={"recipe":child,"proof":{"transform":"feedback_horizon","source_rule":original["id"]}}
+        d.evaluate(state,peer_candidates=[candidate])
+        self.assertEqual(s["peer_learning"]["admitted"],0)
+        self.assertNotIn(child["id"],s.get("peer_pending",{}))
 
 if __name__=="__main__":unittest.main()

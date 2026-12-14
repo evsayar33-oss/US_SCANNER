@@ -217,13 +217,15 @@ def evaluate(state,*unused,peer_candidates=()):
     pending=s.setdefault("peer_pending",{})
     queued={r["id"] for r in s["mutations"]}
     for rid in list(pending):
-        if rid in s["seen"] or rid in queued:del pending[rid]
+        proof=pending[rid].get("proof",{})
+        feedback=str(proof.get("transform","")).startswith("feedback_")
+        if rid in s["seen"] or rid in queued or (feedback and (proof.get("source_rule") not in s["seen"] or proof.get("source_rule") in lineage)):del pending[rid]
     deferred=0
     for item in peer_candidates:
         rid=item["recipe"]["id"]
         proof=item.get("proof",{})
-        if str(proof.get("transform","")).startswith("feedback_") and proof.get("source_rule") not in s["seen"]:
-            continue # cannot respond to a design never registered locally
+        if str(proof.get("transform","")).startswith("feedback_") and (proof.get("source_rule") not in s["seen"] or proof.get("source_rule") in lineage):
+            continue # only a locally originated rule may receive one feedback hop
         if rid in s["seen"] or rid in queued or rid in pending:continue
         if len(pending)>=128:deferred+=1;continue
         pending[rid]=item

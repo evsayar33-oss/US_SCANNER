@@ -116,6 +116,7 @@ def collect(peer,now,reader=None):
             uplift=results.get("shock_rate_uplift")
             if (verdict not in ("NO_PASS","POSITIVE_EXPLORATORY") or type(paired) is not int or paired<30
                     or type(uplift) not in (int,float) or not math.isfinite(uplift)
+                    or any(type(results.get(k)) is not int or results[k]<v for k,v in (("distinct_days",20),("distinct_issuers",8)))
                     or (verdict=="NO_PASS")!=(uplift<=0)):continue
             r=safe_recipe(row.get("recipe"))
             if not r or row.get("peer_lineage") or "transfer" in row or row.get("recipe",{}).get("origin")=="peer_development":continue
@@ -143,7 +144,7 @@ def collect(peer,now,reader=None):
                     or row.get("research_only") is not True or row.get("trade_authorized") is not False
                     or type(n) is not int or n<=0):continue
             r=safe_recipe(row.get("recipe"))
-            if not r or row["recipe"].get("origin")=="peer_development":continue
+            if not r or row.get("peer_lineage") or "transfer" in row or row["recipe"].get("origin")=="peer_development":continue
             source_id=r["id"]
             # Generate both local challenger forms, not an outcome-based reversal.
             # The normal bounded local admission queue deduplicates all IDs.
