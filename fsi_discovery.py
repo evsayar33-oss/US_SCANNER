@@ -167,6 +167,27 @@ def peer_feedback_frontier(s,limit=12):
     start=(s["cycle"]*limit)%len(rows)
     return (rows[start:]+rows[:start])[:limit]
 
+def remember_development(s,rid,group,results):
+    """Keep compact local fingerprints of measured outcomes, not foreign alpha.
+
+    Reopening a waiting candidate with an unchanged outcome must not count as
+    another measured success/failure or enqueue the same mutation family.
+    Missing/immature data is never a measured failure.
+    """
+    if results["status"]=="INSUFFICIENT":return "INSUFFICIENT"
+    fingerprint=key(VERSION,rid,group)
+    memory=s.setdefault("measured_development_memory",{})
+    previous=memory.get(rid)
+    if previous and previous["fingerprint"]==fingerprint:
+        return "UNCHANGED_MEASURED_EVIDENCE"
+    if previous and results["paired_windows"]<=previous["paired_windows"]:
+        # A revision/reset is recorded, not treated as fresh evidence.
+        return "REVISED_OR_NONINCREASING_EVIDENCE"
+    memory[rid]={"fingerprint":fingerprint,"paired_windows":results["paired_windows"],
+                 "status":results["status"]}
+    return "NEW_MEASURED_EVIDENCE"
+
+
 def evaluate(state,*unused,peer_candidates=()):
     s=init(state);s["cycle"]+=1;receipts=[]
     lineage=restore_peer_lineage(s)
@@ -187,7 +208,8 @@ def evaluate(state,*unused,peer_candidates=()):
         results={"paired_windows":n,"distinct_days":len(group.get("days",{})),"distinct_issuers":len(group.get("issuers",{})),
                  "shock_rate_uplift":uplift,"status":"NO_PASS" if failed else "POSITIVE_EXPLORATORY" if enough else "INSUFFICIENT"}
         status="DEVELOPMENT_NO_PASS" if failed else "WAITING_OR_INDEPENDENT_EVIDENCE"
-        if enough:
+        memory_status=remember_development(s,rid,group,results)
+        if memory_status=="NEW_MEASURED_EVIDENCE":
             origin="development_failure" if failed else "development_positive"
             count(s,"development_no_pass" if failed else "development_positive")
             kinds=("reverse","horizon","method","relax","tighten","drop","family") if failed else ("horizon","relax","tighten","method","drop","mode","add")
@@ -196,7 +218,8 @@ def evaluate(state,*unused,peer_candidates=()):
             backlog.setdefault(token,{"recipe":r,"origin":origin,"kinds":list(kinds)})
             refill_mutations(s)
         if not failed:s["event_waiting"][rid]=r
-        evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results}
+        evidence={"status":status,"recipe":r,"observed_matches":v["observations"],"development_results":results,
+                  "development_memory":memory_status}
         origin_trace=lineage.get(rid)
         if origin_trace:
             evidence["peer_lineage"]=True
@@ -345,6 +368,7 @@ def overview(state):
             "on_verified_exhaustion_without_positive":"NEW_THRESHOLDS_CALCULATIONS_EVENTS_OR_SEPARATE_TECHNICAL_RESEARCH",
             "technical_entry_enabled":False},"version":VERSION,"research_scope":"FUNDAMENTAL_ONLY","cycle":s["cycle"],"counts":s["counts"],"frontier":s["cursor"],
         "active_price":0,"price_feature_count":0,"active_event":len(s["event_active"]),"forward_price":0,"event_waiting":len(s["event_waiting"]),
+        "measured_development_recipes":len(s.get("measured_development_memory",{})),
         "mutation_queue":len(s["mutations"]),"deferred_mutation_parents":len(s.get("deferred_mutations",{})),
         "research_allocation":s.get("last_admission_plan"),"peer_learning":s.get("peer_learning"),"unique_recipes":len(s["seen"]),"event_feature_count":len(EVENT_FEATURES),
         "methods":list(METHODS),"combination_modes":list(MODES),"recent":s["recent"],

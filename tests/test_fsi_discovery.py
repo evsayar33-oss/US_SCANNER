@@ -109,6 +109,29 @@ class Discovery(unittest.TestCase):
         s["mutations"]=[{"origin":"development_positive"}]*10
         self.assertEqual(admission_plan(s).count(None),3)
 
+    def test_waiting_reopen_does_not_repeat_measured_development(self):
+        state={};s=init(state);r=generated(2);rid=r["id"]
+        group={"paired":40,"days":{str(i):1 for i in range(20)},
+               "issuers":{str(i):1 for i in range(8)},
+               "paired_up":30,"paired_down":30,"peer_up":10,"peer_down":10}
+        state["fundamental_shock_outcomes"]={"fundamental:discovery:"+rid:{str(r["horizon"]):{"development":group}}}
+        def revisit():
+            s["event_waiting"].pop(rid,None)
+            s["event_active"][rid]={"recipe":r,"created_cycle":0,"observations":40}
+            s["seen"][rid]=1;s["cycle"]=max(s["cycle"],44)
+            return evaluate(state)[0]
+        self.assertEqual(revisit()["development_memory"],"NEW_MEASURED_EVIDENCE")
+        count_before=s["counts"]["development_positive"]
+        self.assertEqual(revisit()["development_memory"],"UNCHANGED_MEASURED_EVIDENCE")
+        self.assertEqual(s["counts"]["development_positive"],count_before)
+        group["peer_up"]=11
+        self.assertEqual(revisit()["development_memory"],"REVISED_OR_NONINCREASING_EVIDENCE")
+        self.assertEqual(s["counts"]["development_positive"],count_before)
+        group["paired"]=41
+        self.assertEqual(revisit()["development_memory"],"NEW_MEASURED_EVIDENCE")
+        self.assertEqual(s["counts"]["development_positive"],count_before+1)
+        self.assertEqual(overview(state)["measured_development_recipes"],1)
+
     def test_not_fundamental_event_rejected(self):
         now="2026-12-10T12:00:00+00:00"
         e={"id":"x","symbol":"ABC","family":"technical","tier":"news_lead","published_at":now,"first_seen":now}
