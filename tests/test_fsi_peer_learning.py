@@ -170,4 +170,18 @@ class PeerTests(unittest.TestCase):
         self.assertEqual(s["peer_learning"]["admitted"],0)
         self.assertNotIn(child["id"],s.get("peer_pending",{}))
 
+    def test_receipt_identity_is_transport_invariant_and_template_is_not_local_proof(self):
+        r=d.generated(123);doc=fixture(r,"POSITIVE_EXPLORATORY")
+        direct,status=p.collect("bist_scanner",NOW,lambda _:doc)
+        fallback={**doc,"commit_pin":"f"*40}
+        with patch.object(p,"read",side_effect=OSError("rate limited")),patch.object(p,"pinned_raw",return_value=fallback):
+            recovered,other=p.collect("bist_scanner",NOW)
+        self.assertEqual(len(direct),1)
+        self.assertEqual(status["source_receipt_id"],other["source_receipt_id"])
+        self.assertEqual(direct[0]["proof"]["source_receipt_id"],recovered[0]["proof"]["source_receipt_id"])
+        self.assertEqual(direct[0]["proof"]["proposed_template_id"],r["id"])
+        self.assertNotEqual(direct[0]["proof"]["source_market"],direct[0]["proof"]["local_market"])
+        self.assertFalse(direct[0]["proof"]["independent_validation"])
+        self.assertNotEqual(direct[0]["proof"]["source_transport"],recovered[0]["proof"]["source_transport"])
+
 if __name__=="__main__":unittest.main()
