@@ -71,6 +71,24 @@ class Checkpoints(unittest.TestCase):
             self.assertFalse(list((self.store/"checkpoint").glob("chunk-*.bin")))
             self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
 
+    def test_delta_reader_preserves_old_parts_when_writer_chunk_size_changes(self):
+        import json
+        with patch.object(c,"SPLIT_AT",8),patch.object(c,"ANCHOR_AT",9):
+            old={"rows":{f"k{i}":{"value":i,"text":"repeat"*50} for i in range(500)}}
+            self.source.write_bytes(c.canonical(old)+b"\n")
+            c.pack(self.source,self.store)
+            first=json.loads((self.store/"checkpoint.json").read_text())
+            self.assertEqual(first["layout"],c.DELTA_LAYOUT)
+            self.assertGreater(first["parts"][0]["file"]["bytes"],512)
+            with patch.object(c,"SHARD_BYTES",512):
+                self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+                self.assertEqual(self.source.read_bytes(),self.output.read_bytes())
+                old["rows"]["k0"]["value"]=12345
+                self.source.write_bytes(c.canonical(old)+b"\n")
+                c.pack(self.source,self.store)
+                self.assertEqual(c.restore(self.store,self.output),"SHA256_VERIFIED")
+                self.assertEqual(self.source.read_bytes(),self.output.read_bytes())
+
     def test_delta_preserves_exact_numeric_types_and_deletions(self):
         a={"x":1,"y":{"a":[True,1],"gone":3}}
         b={"x":1.0,"y":{"a":[1,1.0],"new":4}}
