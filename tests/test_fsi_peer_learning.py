@@ -126,4 +126,29 @@ class PeerTests(unittest.TestCase):
         self.assertNotIn("fundamental_shock_outcomes",state)
         self.assertEqual(s["event_active"][candidates[0]["recipe"]["id"]]["observations"],0)
 
+
+    def test_api_failure_uses_commit_pinned_raw_checkpoint_only(self):
+        from types import SimpleNamespace
+        r=d.generated(123);doc=fixture(r,"POSITIVE_EXPLORATORY")
+        raw=base64.b64decode(doc["content"])
+        pin="f"*40
+        checkpoint={"schema":"fsi.checkpoint.v1","latest":{"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}}
+        urls=[]
+        def fetch(url,limit):
+            self.assertIn("/"+pin+"/",url);urls.append(url)
+            return json.dumps(checkpoint).encode() if url.endswith("/checkpoint.json") else raw
+        def runner(args,**kw):
+            self.assertIn("refs/heads/fsi-state",args)
+            self.assertEqual(kw["env"]["GIT_TERMINAL_PROMPT"],"0")
+            return SimpleNamespace(stdout=pin+"\trefs/heads/fsi-state\n")
+        fallback=p.pinned_raw("bist_scanner",raw_reader=fetch,runner=runner)
+        self.assertEqual(fallback["sha"],doc["sha"])
+        with patch.object(p,"read",side_effect=OSError("rate limited")),patch.object(p,"pinned_raw",return_value=fallback):
+            candidates,status=p.collect("bist_scanner",NOW)
+        self.assertEqual(len(candidates),1)
+        self.assertEqual(status["transport"],"GIT_PINNED_RAW_CHECKPOINT")
+        self.assertEqual(status["commit_pin"],pin)
+        checkpoint["latest"]["sha256"]="0"*64
+        with self.assertRaises(ValueError):p.pinned_raw("bist_scanner",raw_reader=fetch,runner=runner)
+
 if __name__=="__main__":unittest.main()

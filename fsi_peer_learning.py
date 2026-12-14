@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 import re
+import os
+import subprocess
 from datetime import datetime,timedelta
 from urllib.request import Request,urlopen
 import fsi_discovery as d
@@ -16,6 +18,37 @@ def read(url):
         raw=response.read(2*MAX_BYTES+1)
     if len(raw)>2*MAX_BYTES:raise ValueError("peer envelope too large")
     return json.loads(raw)
+
+def raw_bytes(url,limit):
+    with urlopen(Request(url,headers={"User-Agent":"FSI-pinned-peer/1"}),timeout=12) as response:
+        raw=response.read(limit+1)
+    if not raw or len(raw)>limit:raise ValueError("peer raw capacity")
+    return raw
+
+def pinned_raw(peer, *, raw_reader=raw_bytes, runner=subprocess.run):
+    """Independent Git ref transport, then content pinned raw read.
+    
+    No access token, external code execution, or mutable branch raw fallback.
+    The same commit's checkpoint must attest the exact public report bytes.
+    """
+    if peer not in PEERS:raise ValueError("unknown peer")
+    env={**os.environ,"GIT_TERMINAL_PROMPT":"0","GIT_CONFIG_NOSYSTEM":"1"}
+    result=runner(["git","-c","credential.helper=","ls-remote","--refs",
+                  "https://github.com/evsayar33-oss/"+peer+".git","refs/heads/fsi-state"],
+                  check=True,capture_output=True,text=True,timeout=15,env=env)
+    rows=result.stdout.splitlines()
+    if len(rows)!=1:raise ValueError("peer ref ambiguity")
+    pin,ref=rows[0].split("\t")
+    if ref!="refs/heads/fsi-state" or not re.fullmatch(r"[a-f0-9]{40}",pin):raise ValueError("peer commit pin")
+    base="https://raw.githubusercontent.com/evsayar33-oss/"+peer+"/"+pin+"/"
+    raw=raw_reader(base+"latest.json",MAX_BYTES)
+    cp=json.loads(raw_reader(base+"checkpoint.json",MAX_BYTES))
+    size=len(raw)
+    if (cp.get("schema")!="fsi.checkpoint.v1" or cp.get("latest")!={"bytes":size,"sha256":hashlib.sha256(raw).hexdigest()}):
+        raise ValueError("peer checkpoint byte identity")
+    return {"size":size,"path":"latest.json","encoding":"base64",
+            "sha":hashlib.sha1(f"blob {size}\0".encode()+raw).hexdigest(),
+            "content":base64.b64encode(raw).decode(),"commit_pin":pin}
 
 def safe_recipe(r):
     if not isinstance(r,dict) or set(r)-{"lane","family","tier","conditions","mode","horizon","direction","id","origin","parent"}:
@@ -39,11 +72,22 @@ def safe_recipe(r):
     if r.get("id")!=d.recipe_id(r):return None
     return {k:v for k,v in r.items() if k not in ("parent","origin")}
 
-def collect(peer,now,reader=read):
+def collect(peer,now,reader=None):
     if peer not in PEERS:raise ValueError("unknown peer")
     status={"peer":peer,"status":"UNAVAILABLE","research_only":True,"trade_authorized":False}
     try:
-        doc=reader("https://api.github.com/repos/evsayar33-oss/"+peer+"/contents/latest.json?ref=fsi-state")
+        url="https://api.github.com/repos/evsayar33-oss/"+peer+"/contents/latest.json?ref=fsi-state"
+        transport="GITHUB_CONTENTS_API"
+        if reader is not None:
+            doc=reader(url)
+        else:
+            try:
+                doc=read(url)
+            except (OSError,ValueError,TypeError,KeyError):
+                doc=pinned_raw(peer)
+                transport="GIT_PINNED_RAW_CHECKPOINT"
+        status["transport"]=transport
+        if transport=="GIT_PINNED_RAW_CHECKPOINT":status["commit_pin"]=doc["commit_pin"]
         size=doc["size"];pin=doc["sha"]
         if (type(size) is not int or not 0<size<=MAX_BYTES or not isinstance(pin,str)
                 or not re.fullmatch(r"[a-f0-9]{40}",pin) or doc.get("path")!="latest.json"
@@ -141,5 +185,5 @@ def collect(peer,now,reader=read):
         return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"observed_at":observed.isoformat(),
                            "eligible_recent":matured_count,"observed_design_challengers":observed_count,
                            "feedback_challengers":feedback_count}
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,subprocess.SubprocessError) as exc:
         return [],{**status,"reason":type(exc).__name__}
