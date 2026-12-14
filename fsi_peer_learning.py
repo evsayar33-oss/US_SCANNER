@@ -183,7 +183,13 @@ def collect(peer,now,reader=None):
             candidates.append({"recipe":child,"proof":{"peer":peer,"blob_sha":pin,
                 "observed_at":observed.isoformat(),"source_rule":source_rule,"source_feedback_rule":r["id"],
                 "transform":"feedback_"+kind,"source_outcome_evaluated":True,"research_only":True,"trade_authorized":False}})
-        return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"observed_at":observed.isoformat(),
+        receipt_id=hashlib.sha256(json.dumps([peer,"fsi-state","latest.json",pin],separators=(",",":")).encode()).hexdigest()
+        for item in candidates:
+            item["proof"].update(source_receipt_id=receipt_id, source_transport=transport,
+                proposed_template_id=item["recipe"]["id"], template_namespace=d.VERSION,
+                source_market=PEERS[peer], local_market=PEERS[local_peer],
+                independent_validation=False)
+        return candidates,{**status,"status":"SOURCE_VERIFIED","blob_sha":pin,"source_receipt_id":receipt_id,"observed_at":observed.isoformat(),
                            "eligible_recent":matured_count,"observed_design_challengers":observed_count,
                            "feedback_challengers":feedback_count}
     except (OSError,ValueError,TypeError,KeyError,AttributeError,OverflowError,subprocess.SubprocessError) as exc:
