@@ -10,7 +10,8 @@ import tempfile
 import zlib
 
 MIB = 1024 * 1024
-SHARD_BYTES = 4 * MIB
+FORMAT_MAX_PART_BYTES = 4 * MIB
+SHARD_BYTES = FORMAT_MAX_PART_BYTES
 SPLIT_AT = 8 * MIB
 MAX_BYTES = 128 * MIB
 SCHEMA = "fsi.checkpoint.v1"
@@ -242,14 +243,14 @@ def delta_payload(store,manifest,kind):
     if not 0<len(selected)<=MAX_PARTS:
         raise ValueError("FSI_CHECKPOINT_INTEGRITY: compressed part count")
     sizes=[p["file"]["bytes"] for p in selected]
-    if any(type(n) is not int or not 0<n<=SHARD_BYTES for n in sizes) or sum(sizes)>MAX_BYTES+MIB:
+    if any(type(n) is not int or not 0<n<=FORMAT_MAX_PART_BYTES for n in sizes) or sum(sizes)>MAX_BYTES+MIB:
         raise ValueError("FSI_CHECKPOINT_INTEGRITY: compressed transport bound")
     result=[]
     for i,p in enumerate(selected):
         path=p["path"];info=p["file"];n=info["bytes"]
         if (p.get("index")!=i or not CHUNK.fullmatch(path)
                 or path!=f'checkpoint/chunk-{info["sha256"]}.bin'
-                or type(n) is not int or not 0<n<=SHARD_BYTES):
+                or type(n) is not int or not 0<n<=FORMAT_MAX_PART_BYTES):
             raise ValueError("FSI_CHECKPOINT_INTEGRITY: compressed part")
         checked(store/path,info);result.append((store/path).read_bytes())
     if sum(map(len,result))>MAX_BYTES+MIB:
