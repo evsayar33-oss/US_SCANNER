@@ -23,7 +23,7 @@ MAX_SEEN=100000
 MAX_MUTATIONS=512
 
 def recipe_id(r):
-    core={k:v for k,v in r.items() if k not in ("id","parent","origin")}
+    core={k:v for k,v in r.items() if k not in ("id","parent","origin","peer_lineage")}
     core["conditions"]=sorted(core["conditions"],key=lambda c:(c["feature"],c["method"],c["threshold"]))
     return key(VERSION,core)
 
@@ -141,6 +141,10 @@ def admission_plan(s):
 
 def evaluate(state,*unused,peer_candidates=()):
     s=init(state);s["cycle"]+=1;receipts=[]
+    # Upgrade direct transfers without altering their canonical rule identity.
+    for v in s["event_active"].values():
+        if "transfer" in v and "peer_lineage" not in v["recipe"]:
+            v["recipe"]["peer_lineage"]={k:v["transfer"][k] for k in ("peer","blob_sha","source_rule") if k in v["transfer"]}
     refill_mutations(s)
     # Keep active candidates through 45 research cycles, then rotate without
     # losing any observed outcome. A failure may create alternatives; sparse
@@ -208,6 +212,7 @@ def evaluate(state,*unused,peer_candidates=()):
         s["last_admission_plan"]["admitted"]+=1
         evidence={"status":"GENERATED_AWAITING_FUNDAMENTAL_OBSERVATIONS","recipe":r}
         if transfer is not None:
+            r["peer_lineage"]={k:transfer[k] for k in ("peer","blob_sha","source_rule") if k in transfer}
             s["event_active"][r["id"]]["transfer"]=transfer
             evidence["transfer"]=transfer
             s["peer_learning"]["admitted"]+=1
@@ -274,12 +279,13 @@ def observed_peer_designs(s,limit=12):
         r=v.get("recipe",{})
         n=v.get("observations",0)
         if (type(n) is int and n>0 and r.get("lane")=="event" and
-                "transfer" not in v and r.get("origin")!="peer_development"):
+                "transfer" not in v and "peer_lineage" not in r and r.get("origin")!="peer_development"):
             eligible.append({"recipe":r,"observed_matches":n,
                              "status":"OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED",
                              "research_only":True,"trade_authorized":False})
     if not eligible:return []
-    start=(s["cycle"]*limit)%len(eligible)
+    # Coprime progression covers every offset even when frontier length is a multiple of the page size.
+    start=s["cycle"]%len(eligible)
     return (eligible[start:]+eligible[:start])[:limit]
 
 

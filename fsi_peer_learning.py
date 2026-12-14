@@ -74,7 +74,7 @@ def collect(peer,now,reader=read):
                     or type(uplift) not in (int,float) or not math.isfinite(uplift)
                     or (verdict=="NO_PASS")!=(uplift<=0)):continue
             r=safe_recipe(row.get("recipe"))
-            if not r or row.get("recipe",{}).get("origin")=="peer_development":continue
+            if not r or "transfer" in row or row.get("recipe",{}).get("origin")=="peer_development":continue
             source_id=r["id"]
             if verdict=="NO_PASS":
                 r=d.mutation(r,"reverse","peer_development")

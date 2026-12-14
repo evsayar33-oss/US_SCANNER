@@ -82,4 +82,34 @@ class PeerTests(unittest.TestCase):
         s["event_active"][r["id"]]["transfer"]={}
         self.assertFalse(d.observed_peer_designs(s))
 
+
+    def test_peer_lineage_preserves_identity_and_blocks_return_after_mutation(self):
+        r=d.generated(123)
+        candidates,_=p.collect("bist_scanner",NOW,lambda _:fixture(r,"POSITIVE_EXPLORATORY"))
+        state={};d.evaluate(state,peer_candidates=candidates);s=state["discovery"]
+        imported=s["event_active"][r["id"]]["recipe"]
+        self.assertIn("peer_lineage",imported)
+        self.assertEqual(d.recipe_id(imported),r["id"])
+        child=d.mutation(imported,"reverse","development_failure")
+        self.assertEqual(child["peer_lineage"],imported["peer_lineage"])
+        self.assertEqual(d.recipe_id(child),child["id"])
+        self.assertIsNone(p.safe_recipe(child))
+        # A local settlement-derived child and a reopened parent may no longer
+        # have a direct transfer object; the recipe lineage still prevents echo.
+        s["event_active"]={child["id"]:{"recipe":child,"observations":2},
+                           imported["id"]:{"recipe":imported,"observations":3}}
+        self.assertFalse(d.observed_peer_designs(s))
+
+    def test_frontier_rotation_covers_all_offsets(self):
+        s=d.init({})
+        for i in range(24):
+            r=d.generated(i)
+            s["event_active"][r["id"]]={"recipe":r,"observations":1}
+        seen=set()
+        for cycle in range(24):
+            s["cycle"]=cycle
+            first=d.observed_peer_designs(s,limit=12)[0]["recipe"]["id"]
+            seen.add(first)
+        self.assertEqual(len(seen),24)
+
 if __name__=="__main__":unittest.main()
