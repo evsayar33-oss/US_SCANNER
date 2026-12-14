@@ -47,4 +47,39 @@ class PeerTests(unittest.TestCase):
         d.evaluate(state,peer_candidates=candidates)
         self.assertEqual(s["peer_learning"]["admitted"],0)
 
+
+    def test_observed_frontier_is_design_only_and_local(self):
+        r=d.generated(123)
+        doc=fixture(r)
+        report=json.loads(base64.b64decode(doc["content"]))
+        report["discovery"]["recent"]=[]
+        report["discovery"]["observed_peer_designs"]=[{"recipe":r,"observed_matches":2,
+            "status":"OBSERVED_DESIGN_OUTCOME_NOT_EVALUATED","research_only":True,"trade_authorized":False}]
+        raw=json.dumps(report).encode()
+        doc.update(size=len(raw),sha=hashlib.sha1(f"blob {len(raw)}\0".encode()+raw).hexdigest(),
+                   content=base64.b64encode(raw).decode())
+        candidates,status=p.collect("bist_scanner",NOW,lambda _:doc)
+        self.assertEqual(status["eligible_recent"],0)
+        self.assertGreaterEqual(status["observed_design_challengers"],1)
+        self.assertTrue(all(x["proof"]["source_outcome_evaluated"] is False for x in candidates))
+        self.assertTrue(all(x["recipe"]["id"]!=r["id"] for x in candidates))
+        state={}
+        d.evaluate(state,peer_candidates=candidates)
+        s=state["discovery"]
+        self.assertEqual(s["peer_learning"]["admitted"],1)
+        transfers=[v for v in s["event_active"].values() if "transfer" in v]
+        self.assertEqual(transfers[0]["observations"],0)
+        transfers[0]["observations"]=1
+        self.assertFalse(d.observed_peer_designs(s))
+        self.assertNotIn("fundamental_shock_outcomes",state)
+
+    def test_frontier_does_not_export_unobserved_or_transferred_rules(self):
+        state={};s=d.init(state);r=d.generated(123)
+        s["event_active"][r["id"]]={"recipe":r,"observations":0}
+        self.assertFalse(d.observed_peer_designs(s))
+        s["event_active"][r["id"]]["observations"]=3
+        self.assertEqual(d.observed_peer_designs(s)[0]["observed_matches"],3)
+        s["event_active"][r["id"]]["transfer"]={}
+        self.assertFalse(d.observed_peer_designs(s))
+
 if __name__=="__main__":unittest.main()
