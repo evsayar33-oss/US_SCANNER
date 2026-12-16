@@ -55,6 +55,19 @@ class US(unittest.TestCase):
         self.assertIsNone(notification(r,state));v=notification(r,state);self.assertIsNotNone(v)
         state["notice"]["sent"]=v[0]
         self.assertIsNone(notification(r,state))
+    def test_partial_price_diagnostics_do_not_reopen_existing_incident(self):
+        state={}
+        r={"status":"PARTIAL_OR_STALE","benchmark_ready":False,
+           "price_coverage":{"core_requested":116,"core_verified":0}}
+        self.assertIsNone(notification(r,state))
+        digest,message=notification(r,state)
+        self.assertIn("Referans endeks kapanışı doğrulanamadı",message)
+        self.assertIn("0/116",message)
+        self.assertIn("negatif araştırma sonucu değildir",message)
+        state["notice"]["sent"]=digest
+        r["price_coverage"]["core_verified"]=64
+        self.assertIsNone(notification(r,state))
+
     def test_intraday_stale_is_not_signal(self):
         now=datetime(2026,12,10,20,tzinfo=timezone.utc)
         self.assertIsNone(extract({}, {}, now,(now-timedelta(hours=5),now)))

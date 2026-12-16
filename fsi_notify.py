@@ -23,6 +23,14 @@ def notification(report,state):
     text="US FSI | Araştırma (işlem izni yok)\n"
     if positive:text+=f"Tekrarlanan ileri araştırma adayları: {len(positive)}\n"
     if critical:text+="İki ardışık çalışma sorunu: "+", ".join(critical)+"\n"
+    if "PRICE_COHORT" in critical:
+        if report.get("benchmark_ready") is False:
+            text+="Referans endeks kapanışı doğrulanamadı.\n"
+        coverage=report.get("price_coverage") or {}
+        asked,verified=coverage.get("core_requested"),coverage.get("core_verified")
+        if type(asked) is int and type(verified) is int and 0<=verified<=asked and asked>0:
+            text+=f"Doğrulanan hisse fiyatları: {verified}/{asked} (%{100*verified/asked:.1f}).\n"
+        text+="Eksik veri, negatif araştırma sonucu değildir.\n"
     text+="https://github.com/evsayar33-oss/US_SCANNER/tree/fsi-state"
     return digest,text
 
