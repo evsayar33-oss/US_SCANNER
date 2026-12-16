@@ -34,21 +34,47 @@ def numeric(v):
         return x if finite(x) else None
     except (ValueError,TypeError,OverflowError):return None
 
+def _daily_rows(sub):
+    if sub.index.has_duplicates or sub.columns.has_duplicates:return {}
+    rows={}
+    for ts,r in sub.iterrows():
+        values=tuple(numeric(r.get(c)) for c in ("Open","High","Low","Close","Volume"))
+        if all(v is not None for v in values):rows[ts.date().isoformat()]=values
+    return rows
+
+def _download_rows(frame, symbols):
+    # A flat OHLCV frame has no identity column: only a single requested
+    # instrument can be attributed to it. Never assign flat data to a batch.
+    import pandas as pd
+    result={}
+    if frame is None or frame.empty:return result
+    if not isinstance(frame.columns,pd.MultiIndex):
+        if len(symbols)==1:
+            rows=_daily_rows(frame)
+            if rows:result[symbols[0]]=rows
+        return result
+    for s in symbols:
+        if s not in frame.columns.get_level_values(0):continue
+        rows=_daily_rows(frame[s])
+        if rows:result[s]=rows
+    return result
+
 def daily(symbols, days=850):
     import yfinance as yf
     frame=yf.download(symbols,start=(datetime.now(timezone.utc)-timedelta(days=days)).date().isoformat(),interval="1d",auto_adjust=True,actions=False,
                       progress=False,threads=4 if len(symbols)>1 else False,timeout=12,group_by="ticker")
-    result={}
-    for s in symbols:
-        if s not in frame.columns.get_level_values(0):continue
-        sub=frame[s]
-        if sub.index.has_duplicates:continue
-        rows={}
-        for ts,r in sub.iterrows():
-            values=tuple(numeric(r.get(c)) for c in ("Open","High","Low","Close","Volume"))
-            if all(v is not None for v in values):rows[ts.date().isoformat()]=values
-        if rows:result[s]=rows
-    return result
+    return _download_rows(frame,symbols)
+
+def benchmark_history(session):
+    """Same IWM identity and adjusted OHLCV convention; no proxy or forward fill."""
+    import yfinance as yf
+    from datetime import date
+    from fsi_engine import INDEX
+    target=date.fromisoformat(session)
+    frame=yf.Ticker(INDEX).history(start=(target-timedelta(days=850)).isoformat(),
+        end=(target+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=True,
+        actions=False,timeout=12,raise_errors=True)
+    return {d:r for d,r in _daily_rows(frame).items() if d<=session}
 
 def frame_values(frame, names, col):
     for name in names:
