@@ -768,6 +768,21 @@ class NativeEvidenceHealthTests(unittest.TestCase):
         self.assertEqual(row["status"],"SOURCE_REPORTED_FAILURE")
         self.assertNotIn("untrusted",json.dumps(row))
 
+    def test_scanner_partial_receipt_is_not_healthy(self):
+        now=datetime(2026,12,16,2,tzinfo=timezone.utc)
+        for name in ("bist_scanner","US_SCANNER"):
+            data={"asof":now.isoformat(),"status":"PARTIAL_OR_STALE"}
+            with patch.object(guardian,"native_read_blob",return_value=(json.dumps(data).encode(),"a"*40)):
+                row=guardian.native_contract_receipt("owner/"+name,"main",now)
+                self.assertEqual(row["status"],"SOURCE_REPORTED_DEGRADED")
+                self.assertTrue(row["source_degraded"])
+                self.assertFalse(row["source_failure"])
+                self.assertFalse(row["trade_authorized"])
+                self.assertEqual(guardian.native_contract_receipt("owner/"+name,"main",now+timedelta(hours=97))["status"],"STALE_RECEIPT")
+            data["status"]="PRICE_COHORT_READY"
+            with patch.object(guardian,"native_read_blob",return_value=(json.dumps(data).encode(),"b"*40)):
+                self.assertEqual(guardian.native_contract_receipt("owner/"+name,"main",now)["status"],"FRESH_RECEIPT")
+
     def test_missing_native_receipt_retains_prior_verification(self):
         now=datetime(2026,12,13,12,tzinfo=timezone.utc)
         prior={"receipt_pin":"a"*40,"observed_at":now.isoformat()}
