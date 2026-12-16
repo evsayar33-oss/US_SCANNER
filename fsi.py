@@ -87,14 +87,16 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     errors=Counter()
     d=sessions[-1] if sessions else None
     raw_evidence={}
+    batch_error=None
     targets=asked+[INDEX,"SPY","QQQ","^VIX","DX-Y.NYB","GC=F","CL=F"]
     try:
         series=(daily(targets, diagnostic_session=d, evidence=raw_evidence) if price_loader is daily
                 else price_loader(targets))
     except Exception as exc:
-        series={};errors["price_"+type(exc).__name__]+=1
+        series={};batch_error=type(exc).__name__;errors["price_"+batch_error]+=1
     market=series.get(INDEX,{})
-    benchmark_attempts=[price_receipt(market,d,raw_evidence.get(INDEX))] if d else []
+    benchmark_attempts=[{"status":"ERROR","error_type":batch_error} if batch_error
+                        else price_receipt(market,d,raw_evidence.get(INDEX))] if d else []
     benchmark_recovery="NOT_NEEDED"
     # A failed batch index request must not freeze the research frontier.
     # Retry the identical benchmark in isolation; never mix benchmark identities.
@@ -131,7 +133,8 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             a,b=series.get(sym,{}).get(prev),series.get(sym,{}).get(d)
             if valid(a) and valid(b):macro[sym]=round(10000*(b[3]/a[3]-1),2)
     available={s for s in asked if d and valid(series.get(s,{}).get(d))}
-    core_receipts=[price_receipt(series.get(s,{}),d,raw_evidence.get(s)) for s in asked] if d else []
+    core_receipts=[{"status":"ERROR","latest_valid_session":None} if batch_error
+                   else price_receipt(series.get(s,{}),d,raw_evidence.get(s)) for s in asked] if d else []
     price_diagnostics={"benchmark_attempts":benchmark_attempts,
                        "core_status_counts":dict(Counter(row["status"] for row in core_receipts)),
                        "core_latest_valid_session":max((row["latest_valid_session"] for row in core_receipts

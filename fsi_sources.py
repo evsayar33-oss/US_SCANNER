@@ -35,14 +35,18 @@ def numeric(v):
     except (ValueError,TypeError,OverflowError):return None
 
 def _daily_rows(sub, session=None, evidence=None):
-    if evidence is not None and session is not None:
-        evidence["target_present"]=any(ts.date().isoformat()==session and row.notna().any()
-                                       for ts,row in sub.iterrows())
-    if sub.index.has_duplicates or sub.columns.has_duplicates:return {}
+    if sub.index.has_duplicates or sub.columns.has_duplicates:
+        if evidence is not None and session is not None:
+            exact=sub[[ts.date().isoformat()==session for ts in sub.index]]
+            evidence["target_present"]=bool(exact.notna().to_numpy().any())
+        return {}
     rows={}
     for ts,r in sub.iterrows():
+        day=ts.date().isoformat()
         values=tuple(numeric(r.get(c)) for c in ("Open","High","Low","Close","Volume"))
-        if all(v is not None for v in values):rows[ts.date().isoformat()]=values
+        if all(v is not None for v in values):rows[day]=values
+        if evidence is not None and day==session and r.notna().any():
+            evidence["target_present"]=True
     return rows
 
 def _download_rows(frame, symbols, session=None, evidence=None):
