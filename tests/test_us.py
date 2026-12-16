@@ -87,6 +87,25 @@ class US(unittest.TestCase):
             self.assertEqual(ticker.return_value.history.call_args.kwargs["end"],"2026-12-16")
             self.assertTrue(ticker.return_value.history.call_args.kwargs["auto_adjust"])
 
+    def test_price_receipts_distinguish_empty_missing_invalid_and_verified(self):
+        import pandas as pd
+        from fsi import price_receipt
+        from fsi_sources import _download_rows
+        target="2026-12-15"
+        previous=(100.,102.,99.,101.,200.)
+        self.assertEqual(price_receipt({},target)["status"],"EMPTY")
+        self.assertEqual(price_receipt({"2026-12-14":previous},target),
+                         {"status":"TARGET_MISSING","latest_valid_session":"2026-12-14"})
+        self.assertEqual(price_receipt({target:previous},target)["status"],"VERIFIED")
+        frame=pd.DataFrame({"Open":[100.,101.],"High":[102.,float("nan")],
+            "Low":[99.,100.],"Close":[101.,102.],"Volume":[200.,300.]},
+            index=pd.to_datetime(["2026-12-14",target]))
+        evidence={}
+        rows=_download_rows(frame,[INDEX],target,evidence)
+        self.assertNotIn(target,rows[INDEX])
+        self.assertEqual(price_receipt(rows[INDEX],target,evidence[INDEX]),
+                         {"status":"TARGET_INVALID","latest_valid_session":"2026-12-14"})
+
     def test_intraday_stale_is_not_signal(self):
         now=datetime(2026,12,10,20,tzinfo=timezone.utc)
         self.assertIsNone(extract({}, {}, now,(now-timedelta(hours=5),now)))

@@ -34,15 +34,22 @@ def numeric(v):
         return x if finite(x) else None
     except (ValueError,TypeError,OverflowError):return None
 
-def _daily_rows(sub):
-    if sub.index.has_duplicates or sub.columns.has_duplicates:return {}
+def _daily_rows(sub, session=None, evidence=None):
+    if sub.index.has_duplicates or sub.columns.has_duplicates:
+        if evidence is not None and session is not None:
+            exact=sub[[ts.date().isoformat()==session for ts in sub.index]]
+            evidence["target_present"]=bool(exact.notna().to_numpy().any())
+        return {}
     rows={}
     for ts,r in sub.iterrows():
+        day=ts.date().isoformat()
         values=tuple(numeric(r.get(c)) for c in ("Open","High","Low","Close","Volume"))
-        if all(v is not None for v in values):rows[ts.date().isoformat()]=values
+        if all(v is not None for v in values):rows[day]=values
+        if evidence is not None and day==session and r.notna().any():
+            evidence["target_present"]=True
     return rows
 
-def _download_rows(frame, symbols):
+def _download_rows(frame, symbols, session=None, evidence=None):
     # A flat OHLCV frame has no identity column: only a single requested
     # instrument can be attributed to it. Never assign flat data to a batch.
     import pandas as pd
@@ -50,22 +57,22 @@ def _download_rows(frame, symbols):
     if frame is None or frame.empty:return result
     if not isinstance(frame.columns,pd.MultiIndex):
         if len(symbols)==1:
-            rows=_daily_rows(frame)
+            rows=_daily_rows(frame, session, evidence.setdefault(symbols[0],{}) if evidence is not None else None)
             if rows:result[symbols[0]]=rows
         return result
     for s in symbols:
         if s not in frame.columns.get_level_values(0):continue
-        rows=_daily_rows(frame[s])
+        rows=_daily_rows(frame[s], session, evidence.setdefault(s,{}) if evidence is not None else None)
         if rows:result[s]=rows
     return result
 
-def daily(symbols, days=850):
+def daily(symbols, days=850, *, diagnostic_session=None, evidence=None):
     import yfinance as yf
     frame=yf.download(symbols,start=(datetime.now(timezone.utc)-timedelta(days=days)).date().isoformat(),interval="1d",auto_adjust=True,actions=False,
                       progress=False,threads=4 if len(symbols)>1 else False,timeout=12,group_by="ticker")
-    return _download_rows(frame,symbols)
+    return _download_rows(frame,symbols,diagnostic_session,evidence)
 
-def benchmark_history(session):
+def benchmark_history(session, *, evidence=None):
     """Same IWM identity and adjusted OHLCV convention; no proxy or forward fill."""
     import yfinance as yf
     from datetime import date
@@ -74,7 +81,7 @@ def benchmark_history(session):
     frame=yf.Ticker(INDEX).history(start=(target-timedelta(days=850)).isoformat(),
         end=(target+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=True,
         actions=False,timeout=12,raise_errors=True)
-    return {d:r for d,r in _daily_rows(frame).items() if d<=session}
+    return {d:r for d,r in _daily_rows(frame,session,evidence).items() if d<=session}
 
 def frame_values(frame, names, col):
     for name in names:
