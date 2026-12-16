@@ -1000,11 +1000,18 @@ def native_contract_receipt(repo, branch, now):
     counts={k:v for k in counters if type(v:=native_field(data,k)) is int and v>=0}
     statuses={k:v for k in labels if isinstance(v:=native_field(data,k),str) and re.fullmatch(r"[A-Za-z0-9_.:\\-]{1,100}",v)}
     explicit_failure=(data.get("ok") is False or data.get("last_cycle_ok") is False)
-    state="SOURCE_REPORTED_FAILURE" if explicit_failure else "STALE_RECEIPT" if age>hours else "FRESH_RECEIPT"
+    # Fresh publication is independent of the source's operational readiness.
+    source_degraded = (
+        (name in ("bist_scanner", "US_SCANNER") and data.get("status") == "PARTIAL_OR_STALE")
+        or (name == "global_capital_radar" and (
+            native_field(data, "primary_source_poll.status") == "ACCESS_DENIED"
+            or native_field(data, "continuity.status") == "DEGRADED_RESEARCH_AVAILABLE"))
+    )
+    state="SOURCE_REPORTED_FAILURE" if explicit_failure else "STALE_RECEIPT" if age>hours else "SOURCE_REPORTED_DEGRADED" if source_degraded else "FRESH_RECEIPT"
     return {"schema":1,"status":state,"source_ref":ref if ref!="@default" else branch,
         "source_path":path,"receipt_pin":pin,"observed_at":observed.isoformat(),
         "age_hours":round(age,2),"freshness_budget_hours":hours,"source_counts":counts,
-        "source_labels":statuses,"source_failure":explicit_failure,
+        "source_labels":statuses,"source_failure":explicit_failure,"source_degraded":source_degraded,
         "research_effectiveness_verified":False,"trade_authorized":False}
 
 def native_evidence_health(repo, branch, previous, now, start):
@@ -1235,7 +1242,7 @@ def audit(repo, apply=False, archive=True):
     native=native_evidence_health(repo,branch,previous,now,start)
     if native is not None:
         report["native_evidence_health"]=native
-        if native["status"] in ("SOURCE_REPORTED_FAILURE","STALE_RECEIPT","RECEIPT_CLOCK_REGRESSION") or native.get("unverified_streak",0)>=2:
+        if native["status"] in ("SOURCE_REPORTED_FAILURE","SOURCE_REPORTED_DEGRADED","STALE_RECEIPT","RECEIPT_CLOCK_REGRESSION") or native.get("unverified_streak",0)>=2:
             alerts.append("Native research receipt: "+native["status"])
     report["capacity_history"] = capacity_forecast(metrics, limits, previous, now)
     alerts.extend(threshold_alerts(metrics, limits, previous, now))
