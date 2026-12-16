@@ -52,6 +52,15 @@ def recent_prices(symbols):
     return daily(symbols,days=150)
 
 
+def price_receipt(rows, session, evidence=None):
+    """Classify exact-session coverage without changing admitted price rows."""
+    accepted=valid(rows.get(session))
+    latest=max((day for day,bar in rows.items() if day<=session and valid(bar)),default=None)
+    status=("VERIFIED" if accepted else "TARGET_INVALID" if session in rows or (evidence or {}).get("target_present")
+            else "TARGET_MISSING" if rows else "EMPTY")
+    return {"status":status,"latest_valid_session":latest}
+
+
 def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapshot,news_loader=news_events,disclosures=(),fallback_loader=gdelt_news,clock_now=lambda:datetime.now(timezone.utc),
               breadth_loader=None, breadth_universe=None, fund_plan=None, ownership_external=(), ownership_extra=None, peer_candidates=()):
     today=now.astimezone(TR).date().isoformat()
@@ -76,11 +85,16 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
     asked=list(dict.fromkeys(selected+fund+extra))
     asked+=ownership.due_targets(state,asked)
     errors=Counter()
-    try: series=price_loader(asked+[INDEX,"SPY","QQQ","^VIX","DX-Y.NYB","GC=F","CL=F"])
+    d=sessions[-1] if sessions else None
+    raw_evidence={}
+    targets=asked+[INDEX,"SPY","QQQ","^VIX","DX-Y.NYB","GC=F","CL=F"]
+    try:
+        series=(daily(targets, diagnostic_session=d, evidence=raw_evidence) if price_loader is daily
+                else price_loader(targets))
     except Exception as exc:
         series={};errors["price_"+type(exc).__name__]+=1
     market=series.get(INDEX,{})
-    d=sessions[-1] if sessions else None
+    benchmark_attempts=[price_receipt(market,d,raw_evidence.get(INDEX))] if d else []
     benchmark_recovery="NOT_NEEDED"
     # A failed batch index request must not freeze the research frontier.
     # Retry the identical benchmark in isolation; never mix benchmark identities.
@@ -90,17 +104,24 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             try:
                 # Keep the existing two-attempt budget. The second native
                 # attempt uses the same instrument's explicit session history.
+                retry_evidence={}
                 if attempt==1 and price_loader is daily:
                     from fsi_sources import benchmark_history
-                    candidate=benchmark_history(d)
+                    candidate=benchmark_history(d,evidence=retry_evidence)
+                elif price_loader is daily:
+                    raw={}
+                    candidate=daily([INDEX],diagnostic_session=d,evidence=raw).get(INDEX,{})
+                    retry_evidence=raw.get(INDEX,{})
                 else:
                     candidate=price_loader([INDEX]).get(INDEX,{})
+                benchmark_attempts.append(price_receipt(candidate,d,retry_evidence))
                 if valid(candidate.get(d)):
                     series[INDEX]=market=candidate
                     benchmark_recovery="RECOVERED"
                     break
             except Exception as exc:
                 errors["benchmark_retry_"+type(exc).__name__]+=1
+                benchmark_attempts.append({"status":"ERROR","error_type":type(exc).__name__})
         if benchmark_recovery=="UNAVAILABLE":errors["benchmark_missing_after_retry"]+=1
     market_ready=bool(d and valid(market.get(d)))
     macro={}
@@ -110,6 +131,11 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             a,b=series.get(sym,{}).get(prev),series.get(sym,{}).get(d)
             if valid(a) and valid(b):macro[sym]=round(10000*(b[3]/a[3]-1),2)
     available={s for s in asked if d and valid(series.get(s,{}).get(d))}
+    core_receipts=[price_receipt(series.get(s,{}),d,raw_evidence.get(s)) for s in asked] if d else []
+    price_diagnostics={"benchmark_attempts":benchmark_attempts,
+                       "core_status_counts":dict(Counter(row["status"] for row in core_receipts)),
+                       "core_latest_valid_session":max((row["latest_valid_session"] for row in core_receipts
+                                                       if row["latest_valid_session"]),default=None)}
     f_latest={s:f for s in available if (f:=features(series[s],market,sessions,len(sessions)-1))}
     # Same-run cross-sectional percentile, not actual order-book depth or whole-market percentile.
     def cut(values):
@@ -343,7 +369,7 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
             "fundamental_focus":focus.report(state,focus_names,d,fund_plan),
             "ownership_research":{**ownership.overview(state),"extra_targets":own_extra},
             "motor_synthesis":synthesis.overview(state),
-            "last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
+            "price_diagnostics":price_diagnostics,"last_completed_session":d,"benchmark_ready":market_ready,"benchmark_recovery":benchmark_recovery,"macro_market_proxy_bps":macro,"low_liquidity_proxy_count":len(low),"cross_section_reference_count":sum(s in f_latest for s in selected),
             "historical_issuers":len(state["historical"]),"historical_waiting":len(names)-len(state["historical"]),"new_historical_issuers":complete,"historical_shocks":sum(x["shocks"] for x in state["historical"].values()),
             "historical_nonshocks":sum(x["nonshocks"] for x in state["historical"].values()),"historical_catalog":[],
             "all_market_screen_candidates":passing,"forward_repeated_candidates_research_only":forward_candidates,"historical_results":report_stats,"forward_results":forward,"matched_control_results":controls,"archival_event_results":{k:{b:summary(v) for b,v in parts.items()} for k,parts in state.get("archival_event_stats",{}).items() if k.startswith("fundamental:")},
