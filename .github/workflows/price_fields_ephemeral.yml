@@ -1,0 +1,60 @@
+name: Ephemeral Yahoo daily field receipt
+on:
+  push:
+    branches: ['diagnostics/price-fields-20261216']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Print bounded field receipt
+        run: |
+          python - <<'PY'
+          import json, math
+          import pandas as pd
+          import yfinance as yf
+          target='2026-12-15'
+          tickers=['IWM','SPY','AAPL','MSFT']
+          for adjusted in (True,False):
+              try:
+                  df=yf.download(tickers,start='2026-12-12',end='2026-12-16',interval='1d',
+                                 auto_adjust=adjusted,actions=False,progress=False,
+                                 threads=False,timeout=12,group_by='ticker')
+                  print(json.dumps(dict(adjusted=adjusted,shape=list(df.shape),
+                      multi_index=isinstance(df.columns,pd.MultiIndex),column_duplicates=df.columns.has_duplicates,
+                      index_duplicates=df.index.has_duplicates)))
+                  if not isinstance(df.columns,pd.MultiIndex):
+                      continue
+                  for symbol in tickers:
+                      if symbol not in df.columns.get_level_values(0):
+                          print(json.dumps(dict(symbol=symbol,adjusted=adjusted,missing_symbol=True))); continue
+                      frame=df[symbol]
+                      selected=frame[[x.date().isoformat()==target for x in frame.index]]
+                      fields={}
+                      values={}
+                      if len(selected)==1 and not selected.columns.has_duplicates:
+                          for key in ('Open','High','Low','Close','Adj Close','Volume'):
+                              try: value=float(selected.iloc[0][key])
+                              except (ValueError,TypeError,KeyError): value=float('nan')
+                              fields[key]=math.isfinite(value)
+                              if fields[key]:values[key]=value
+                      ohlc=None
+                      if all(key in values for key in ('Open','High','Low','Close')):
+                          o,h,l,c=(values[key] for key in ('Open','High','Low','Close'))
+                          ohlc=0<l<=min(o,c)<=max(o,c)<=h
+                      print(json.dumps(dict(symbol=symbol,adjusted=adjusted,matched=len(selected),
+                           dates=[ts.date().isoformat() for ts in frame.index][-4:],
+                           finite=fields,ohlc_valid=ohlc,positive_volume=values.get('Volume',0)>0,
+                           raw_shape=list(selected.shape))))
+              except Exception as exc:
+                  print(json.dumps(dict(adjusted=adjusted,error_type=type(exc).__name__)))
+          PY
