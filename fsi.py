@@ -105,15 +105,12 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         for attempt in range(2):
             try:
                 # Keep the existing two-attempt budget. The second native
-                # attempt uses the same instrument's explicit session history.
+                # attempt uses the same instrument's explicitly dated chart.
                 retry_evidence={}
-                if attempt==1 and price_loader is daily:
-                    from fsi_sources import benchmark_history
-                    candidate=benchmark_history(d,evidence=retry_evidence)
-                elif price_loader is daily:
-                    raw={}
-                    candidate=daily([INDEX],diagnostic_session=d,evidence=raw).get(INDEX,{})
-                    retry_evidence=raw.get(INDEX,{})
+                if price_loader is daily:
+                    from fsi_sources import benchmark_history,benchmark_chart
+                    loader=benchmark_history if attempt==0 else benchmark_chart
+                    candidate=loader(d,evidence=retry_evidence)
                 else:
                     candidate=price_loader([INDEX]).get(INDEX,{})
                 benchmark_attempts.append(price_receipt(candidate,d,retry_evidence))

@@ -87,6 +87,40 @@ class US(unittest.TestCase):
             self.assertEqual(ticker.return_value.history.call_args.kwargs["end"],"2026-12-16")
             self.assertTrue(ticker.return_value.history.call_args.kwargs["auto_adjust"])
 
+    def test_daily_exact_session_window_filters_future_bars(self):
+        import pandas as pd
+        from unittest.mock import patch
+        from fsi_sources import daily
+        frame=pd.DataFrame({"Open":[100.,101.],"High":[102.,103.],
+            "Low":[99.,100.],"Close":[101.,102.],"Volume":[200.,300.]},
+            index=pd.to_datetime(["2026-12-15","2026-12-16"]))
+        with patch("yfinance.download",return_value=frame) as download:
+            result=daily([INDEX],days=150,diagnostic_session="2026-12-15")
+        self.assertEqual(download.call_args.kwargs["end"],"2026-12-16")
+        self.assertEqual(download.call_args.kwargs["start"],(date(2026,12,15)-timedelta(days=150)).isoformat())
+        self.assertEqual(set(result[INDEX]),{"2026-12-15"})
+
+    def test_exact_chart_benchmark_rejects_wrong_identity_and_invalid_target(self):
+        from fsi_sources import chart_benchmark_rows
+        from zoneinfo import ZoneInfo
+        from copy import deepcopy
+        day="2026-12-15"
+        stamp=int(datetime(2026,12,15,9,30,tzinfo=ZoneInfo("America/New_York")).timestamp())
+        data={"meta":{"symbol":INDEX,"exchangeTimezoneName":"America/New_York",
+                      "dataGranularity":"1d","currency":"USD","instrumentType":"ETF"},
+              "timestamp":[stamp],"indicators":{"quote":[{"open":[100],"high":[105],
+                "low":[99],"close":[104],"volume":[200]}],"adjclose":[{"adjclose":[104]}]}}
+        payload={"chart":{"result":[data],"error":None}}
+        self.assertEqual(chart_benchmark_rows(payload,day,day),{day:(100.,105.,99.,104.,200.)})
+        invalid=deepcopy(payload);invalid["chart"]["result"][0]["indicators"]["quote"][0]["high"]=[None]
+        evidence={}
+        self.assertEqual(chart_benchmark_rows(invalid,day,day,evidence=evidence),{})
+        self.assertTrue(evidence["target_present"])
+        for k,v in (("symbol","SPY"),("currency","EUR"),("instrumentType","INDEX"),("exchangeTimezoneName","UTC")):
+            wrong=deepcopy(payload);wrong["chart"]["result"][0]["meta"][k]=v
+            self.assertEqual(chart_benchmark_rows(wrong,day,day),{})
+        self.assertEqual(chart_benchmark_rows(payload,"2026-12-14","2026-12-14"),{})
+
     def test_price_receipts_distinguish_empty_missing_invalid_and_verified(self):
         import pandas as pd
         from fsi import price_receipt

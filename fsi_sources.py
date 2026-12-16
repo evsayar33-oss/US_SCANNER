@@ -68,9 +68,18 @@ def _download_rows(frame, symbols, session=None, evidence=None):
 
 def daily(symbols, days=850, *, diagnostic_session=None, evidence=None):
     import yfinance as yf
-    frame=yf.download(symbols,start=(datetime.now(timezone.utc)-timedelta(days=days)).date().isoformat(),interval="1d",auto_adjust=True,actions=False,
+    from datetime import date
+    bounds={"start":(datetime.now(timezone.utc)-timedelta(days=days)).date().isoformat()}
+    if diagnostic_session is not None:
+        target=date.fromisoformat(diagnostic_session)
+        bounds={"start":(target-timedelta(days=days)).isoformat(),
+                "end":(target+timedelta(days=1)).isoformat()}
+    frame=yf.download(symbols,**bounds,interval="1d",auto_adjust=True,actions=False,
                       progress=False,threads=4 if len(symbols)>1 else False,timeout=12,group_by="ticker")
-    return _download_rows(frame,symbols,diagnostic_session,evidence)
+    result=_download_rows(frame,symbols,diagnostic_session,evidence)
+    if diagnostic_session is not None:
+        return {s:{d:r for d,r in rows.items() if d<=diagnostic_session} for s,rows in result.items()}
+    return result
 
 def benchmark_history(session, *, evidence=None):
     """Same IWM identity and adjusted OHLCV convention; no proxy or forward fill."""
@@ -82,6 +91,54 @@ def benchmark_history(session, *, evidence=None):
         end=(target+timedelta(days=1)).isoformat(),interval="1d",auto_adjust=True,
         actions=False,timeout=12,raise_errors=True)
     return {d:r for d,r in _daily_rows(frame,session,evidence).items() if d<=session}
+
+def chart_benchmark_rows(payload,start,session,*,evidence=None):
+    """Exact IWM identity, New York session and adjusted daily OHLCV."""
+    from fsi_engine import INDEX, valid
+    from zoneinfo import ZoneInfo
+    chart=payload["chart"]
+    if chart.get("error") or len(chart.get("result") or [])!=1:return {}
+    data=chart["result"][0];meta=data["meta"]
+    if tuple(meta.get(k) for k in ("symbol","exchangeTimezoneName","dataGranularity","currency","instrumentType"))!=(
+        INDEX,"America/New_York","1d","USD","ETF"):return {}
+    stamps=data["timestamp"];q=data["indicators"]["quote"];a=data["indicators"]["adjclose"]
+    if len(q)!=1 or len(a)!=1:return {}
+    arrays=[q[0][k] for k in ("open","high","low","close","volume")]+[a[0]["adjclose"]]
+    if not stamps or len(stamps)>900 or any(len(x)!=len(stamps) for x in arrays):return {}
+    tz=ZoneInfo("America/New_York");rows={};seen=set()
+    for stamp, raw in zip(stamps,zip(*arrays)):
+        if type(stamp) is not int:return {}
+        day=datetime.fromtimestamp(stamp,tz).date().isoformat()
+        if not start<=day<=session:continue
+        if day in seen:return {}
+        seen.add(day)
+        if evidence is not None and day==session and any(x is not None for x in raw):
+            evidence["target_present"]=True
+        o,h,l,c,v,adj=map(numeric,raw)
+        if None in (o,h,l,c,v,adj) or c<=0 or adj<=0:continue
+        ratio=adj/c
+        row=(o*ratio,h*ratio,l*ratio,adj,v)
+        if valid(row):rows[day]=row
+    return rows
+
+def benchmark_chart(session,*,evidence=None):
+    from datetime import date,time
+    from fsi_engine import INDEX
+    import json
+    from urllib.parse import urlencode
+    from urllib.request import Request,urlopen
+    from zoneinfo import ZoneInfo
+    target=date.fromisoformat(session);start=target-timedelta(days=850);end=target+timedelta(days=1)
+    tz=ZoneInfo("America/New_York")
+    query=urlencode({"period1":int(datetime.combine(start,time.min,tz).timestamp()),
+        "period2":int(datetime.combine(end,time.min,tz).timestamp()),"interval":"1d","includeAdjustedClose":"true"})
+    request=Request(f"https://query1.finance.yahoo.com/v8/finance/chart/{INDEX}?{query}",
+                    headers={"User-Agent":"Mozilla/5.0","Accept":"application/json"})
+    with urlopen(request,timeout=10) as response:
+        payload=response.read(524289)
+    if len(payload)>524288:return {}
+    return chart_benchmark_rows(json.loads(payload),start.isoformat(),session,evidence=evidence)
+
 
 def frame_values(frame, names, col):
     for name in names:
