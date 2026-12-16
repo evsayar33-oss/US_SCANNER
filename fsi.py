@@ -88,7 +88,13 @@ def run_cycle(state,names,now,sessions,price_loader=daily,snapshot_loader=snapsh
         benchmark_recovery="UNAVAILABLE"
         for attempt in range(2):
             try:
-                candidate=price_loader([INDEX]).get(INDEX,{})
+                # Keep the existing two-attempt budget. The second native
+                # attempt uses the same instrument's explicit session history.
+                if attempt==1 and price_loader is daily:
+                    from fsi_sources import benchmark_history
+                    candidate=benchmark_history(d)
+                else:
+                    candidate=price_loader([INDEX]).get(INDEX,{})
                 if valid(candidate.get(d)):
                     series[INDEX]=market=candidate
                     benchmark_recovery="RECOVERED"

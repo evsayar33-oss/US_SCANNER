@@ -68,6 +68,25 @@ class US(unittest.TestCase):
         r["price_coverage"]["core_verified"]=64
         self.assertIsNone(notification(r,state))
 
+    def test_daily_flat_frame_attribution_and_exact_history(self):
+        import pandas as pd
+        from unittest.mock import patch
+        from fsi_sources import _download_rows, benchmark_history
+        frame=pd.DataFrame({"Open":[100.,101.],"High":[102.,103.],
+            "Low":[99.,100.],"Close":[101.,102.],"Volume":[200.,300.]},
+            index=pd.to_datetime(["2026-12-15","2026-12-16"]))
+        self.assertEqual(_download_rows(frame,[INDEX])[INDEX]["2026-12-15"],(100.,102.,99.,101.,200.))
+        self.assertEqual(_download_rows(frame,[INDEX,"SPY"]),{})
+        multi=pd.concat({INDEX:frame},axis=1)
+        self.assertEqual(_download_rows(multi,[INDEX]),_download_rows(frame,[INDEX]))
+        with patch("yfinance.Ticker") as ticker:
+            ticker.return_value.history.return_value=frame
+            rows=benchmark_history("2026-12-15")
+            self.assertEqual(set(rows),{"2026-12-15"})
+            ticker.assert_called_once_with(INDEX)
+            self.assertEqual(ticker.return_value.history.call_args.kwargs["end"],"2026-12-16")
+            self.assertTrue(ticker.return_value.history.call_args.kwargs["auto_adjust"])
+
     def test_intraday_stale_is_not_signal(self):
         now=datetime(2026,12,10,20,tzinfo=timezone.utc)
         self.assertIsNone(extract({}, {}, now,(now-timedelta(hours=5),now)))
